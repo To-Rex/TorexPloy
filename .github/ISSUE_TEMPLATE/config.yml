@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Xavfsizlik zaifligi
+    url: https://github.com/To-Rex/TorexPloy/security/advisories/new
+    about: Zaiflikni ochiq issue qilib yozmang, shu yerda yopiq xabar yuboring.

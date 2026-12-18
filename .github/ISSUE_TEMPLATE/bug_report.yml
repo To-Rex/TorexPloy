@@ -1,0 +1,41 @@
+name: Xato haqida xabar
+description: Biror narsa kutilgandek ishlamayapti
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Parol, token va boshqa sirlarni yozmang. Loglardagi maxfiy qiymatlarni oʻchirib tashlang.
+  - type: textarea
+    id: what
+    attributes:
+      label: Nima boʻldi
+      description: Nima qildingiz, nima kutdingiz va aslida nima boʻldi.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Takrorlash qadamlari
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TorexPloy versiyasi
+      description: Panelning pastki chap burchagida yozilgan (masalan, v0.11.1).
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      description: Operatsion tizim va Docker versiyasi (masalan, Ubuntu 24.04, Docker 27).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Loglar
+      description: Deploy logi yoki `docker logs ploy-control` chiqishi.
+      render: text

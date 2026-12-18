@@ -7,3 +7,6 @@ data/
 .env.local
 coverage/
 tmp/
+# Local tooling state, not part of the project
+graphify-out/
+.freebuff/

@@ -2,6 +2,8 @@
 
 # TorexPloy
 
+[![ci](https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml/badge.svg)](https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml) [![Litsenziya: MIT](https://img.shields.io/badge/litsenziya-MIT-blue.svg)](LICENSE)
+
 Oʻz serveringizda ishlaydigan PaaS: GitHub repozitoriyasini ulaysiz, TorexPloy uni yigʻadi, uzilishsiz joylashtiradi va HTTPS bilan domen beradi.
 
 - **Joylashtirish:** GitHub App (push → avtomatik deploy, commit status), GitLab (gitlab.com yoki oʻz serveringiz) va Bitbucket access token bilan (repozitoriyani roʻyxatdan tanlash, webhook’ni panel oʻzi qoʻshadi, commit status, MR/PR preview), istalgan Git URL (yopiq repo uchun deploy kaliti), Docker image yoki papka/zip yuklash (Netlify Drop kabi: brauzerga tashlang yoki `curl` bilan yuboring).
@@ -34,7 +36,7 @@ Oʻz serveringizda ishlaydigan PaaS: GitHub repozitoriyasini ulaysiz, TorexPloy 
   - Kam kerak boʻladigan sozlamalar yashirin turadi, saqlash paneli faqat oʻzgarish boʻlganda chiqadi.
   - Loyiha sahifasida barcha xizmatlar bitta panjarada, ularni belgilab birdaniga boshqarish mumkin.
   - Ilova sahifasi tablarga boʻlingan: Umumiy, Oʻzgaruvchilar, Domenlar, PR preview, Joylashtirishlar, Loglar, Monitoring, Cron vazifalar, Kengaytirilgan.
-  - Tillar: oʻzbek (asosiy), rus va ingliz. Temalar: yorugʻ, qorongʻi va tizim. ⌘K buyruqlar paneli bor.
+  - Oʻnta til (oʻzbek uch alifboda, qoraqalpoq, rus, ingliz, qirgʻiz, tojik, qozoq, turkman; pastda “Tillar” boʻlimi). Temalar: yorugʻ, qorongʻi va tizim. ⌘K buyruqlar paneli bor.
 
 Arxitektura va dizayn qarorlari: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -237,6 +239,8 @@ Interfeys 10 tilda: **Oʻzbekcha** (yangi lotin, lotin, kirill), **Qaraqalpaqsha
 
 `ploy-control` konteyneri Docker soketiga ega, ya’ni server ustidan root darajasidagi huquqqa ega. Panelga kirishni passkey yoki 2FA va kuchli parollar bilan himoyalang. Passkey uchun panel HTTPS domenida ochilgan boʻlishi kerak.
 
+Zaiflik topsangiz, ochiq issue yozmang: [SECURITY.md](SECURITY.md) boʻyicha yopiq xabar yuboring.
+
 ## Ishlab chiqish
 
 Node.js 26 kerak (sinovdan shu versiyada oʻtgan; server TypeScript’ni build’siz, toʻgʻridan-toʻgʻri ishga tushiradi).
@@ -269,3 +273,13 @@ Deploy funksiyalari uchun lokal Docker kerak (Docker Desktop, OrbStack yoki Coli
 | `PLOY_UPDATE_INTERVAL_SEC` | `21600` | Tekshirish oraligʻi (kamida 600) |
 | `PLOY_CONTAINER` | `ploy-control` | Panel konteynerining nomi (yangilovchi uni shu nom bilan topadi) |
 | `PLOY_COMMIT`, `PLOY_BUILT_AT` | image’dan | Build identifikatori (`Dockerfile` `ARG`lari); qoʻlda berilmaydi. Ishlab chiqishda commit checkout’ning `.git/HEAD`idan olinadi |
+
+## Hissa qoʻshish
+
+Xato haqida xabar, taklif va pull request’lar qabul qilinadi: [CONTRIBUTING.md](CONTRIBUTING.md). Har bir versiyada nima oʻzgargani: [CHANGELOG.md](CHANGELOG.md).
+
+## Litsenziya
+
+[MIT](LICENSE) © 2026 Dilshodjon Haydarov (Torex). Erkin foydalanish, oʻzgartirish va tarqatish mumkin; mualliflik yozuvi va litsenziya matni saqlanishi shart.
+
+TorexPloy bilan birga tarqatiladigan dasturlar va kutubxonalarning litsenziyalari: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

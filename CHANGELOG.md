@@ -1,0 +1,92 @@
+# Oʻzgarishlar tarixi
+
+TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutilmoqda” boʻlimiga yoziladi; `npm run bump` uni yangi versiya boʻlimiga aylantiradi. Versiya raqamlari [SemVer](https://semver.org/lang/ru/) boʻyicha: tuzatish uchun oxirgi raqam, yangi imkoniyat uchun oʻrtadagisi oshadi.
+
+## [Kutilmoqda]
+
+## [0.12.0] - 2026-12-18
+
+### Qoʻshildi
+- Loyiha MIT litsenziyasi ostida: `LICENSE` fayli, har bir `package.json`da `license` maydoni, image yorligʻida `org.opencontainers.image.licenses`.
+- `THIRD_PARTY_NOTICES.md`: image ichidagi dasturlar va barcha npm paketlarining litsenziyalari, matnlari bilan. `npm run notices` uni yangilaydi va MIT bilan mos kelmaydigan litsenziyali paketni rad etadi. Fayl image ichida ham bor (`/app/THIRD_PARTY_NOTICES.md`).
+- `SECURITY.md` (zaiflikni yopiq xabar qilish tartibi), `CONTRIBUTING.md` (hissa qoʻshish qoidalari) va shu oʻzgarishlar tarixi.
+- CI: har bir push va pull request’da turlar tekshiruvi, testlar, build va litsenziyalar tekshiruvi.
+- GitHub’da xato va taklif shakllari, pull request shabloni, Dependabot (npm, GitHub Actions va Docker uchun haftalik yangilanishlar).
+
+### Oʻzgardi
+- `npm run bump` “Kutilmoqda” boʻlimini yangi versiya sanasi bilan belgilaydi.
+- Lokal vositalar papkalari (`graphify-out/`, `.freebuff/`) repozitoriyadan chiqarildi.
+
+## [0.11.1] - 2026-11-24
+
+### Tuzatildi
+- Yangi oʻzbek alifbosi 2026-yil oktabrdagi qonunga moslandi: Oʻ → Ö, Gʻ → Ğ (avval Ō va Ḡ edi). Til nomi “Özbekça”.
+- Inglizcha “dashboard” soʻzi oʻzbekcha qoʻshimcha bilan oʻz yozuvida qoladi.
+
+### Oʻzgardi
+- Qoʻllanma va ⌘K qidiruvi alifbo va klaviaturaga qaramaydi: “o'chirish”, “ochirish” va “öçiriş” bir xil natija beradi.
+
+## [0.11.0] - 2026-11-24
+
+### Qoʻshildi
+- Oʻnta interfeys tili: oʻzbek (yangi lotin, lotin, kirill), qoraqalpoq, rus, ingliz, qirgʻiz, tojik, qozoq va turkman. Interfeys, qoʻllanma, bildirishnomalar va skill nomlari toʻliq tarjima qilingan.
+- Sana, nisbiy vaqt va sonlar har tilning oʻz qoidasi boʻyicha, barcha brauzerlarda bir xil.
+- Til tanlash: profilda, foydalanuvchi menyusida, kirish sahifasida va ⌘K panelida.
+
+## [0.10.0] - 2026-11-23
+
+### Qoʻshildi
+- Loyihani boshqa panelga koʻchirish: bazalar, fayllar, kod va sozlamalar bitta shifrlangan `.torexploy` arxivida. Yuklab olish, havola yoki S3 orqali; `torex export` va `torex import` buyruqlari.
+
+## [0.9.0] - 2026-11-23
+
+### Qoʻshildi
+- MCP server va `torex` buyruq qatori: AI agentlar va terminal panelni ulagan odamning huquqlari bilan boshqaradi.
+
+## [0.8.0] - 2026-11-23
+
+### Qoʻshildi
+- TorexAi skillari: oʻrnatilgan kutubxona va ishonchli GitHub toʻplamlaridan ekspert yoʻriqnomalar, TorexAi ularni oʻzi topib oʻrnatadi.
+
+## [0.7.0] - 2026-11-23
+
+### Qoʻshildi
+- TorexAi suhbatlari kerak boʻlganda ochiladigan panelda; xabarga rasm, PDF va ofis hujjatlarini biriktirish.
+
+## [0.6.0] - 2026-11-23
+
+### Qoʻshildi
+- TorexAi: platformani, serverlarni va ilova kodini boshqaradigan yordamchi. Har bir oʻzgarishdan oldin tasdiq soʻraydi.
+
+## [0.5.0] - 2026-11-22
+
+### Qoʻshildi
+- Baza konsoli: PostgreSQL, MySQL va MariaDB’ni alohida sahifada koʻrish, soʻrov yozish va tahrirlash.
+
+## [0.4.0] - 2026-11-22
+
+### Qoʻshildi
+- GitLab va Bitbucket: token bilan ulash, repozitoriyani roʻyxatdan tanlash, push’da deploy, merge request preview.
+
+## [0.3.0] - 2026-11-22
+
+### Qoʻshildi
+- Ilova disklari zaxirasi: jadval boʻyicha nusxa, S3’da saqlash va joyida tiklash.
+
+## [0.2.0] - 2026-11-20
+
+### Qoʻshildi
+- Versiyani hamma joyda birdaniga oshiradigan skript (`npm run bump`).
+
+## [0.1.0] - 2026-11-20
+
+Birinchi versiya (2026-yil 4-oktabrdan boshlab yigʻilgan ishlar).
+
+### Qoʻshildi
+- Git’dan, Docker image’dan yoki papka/zip yuklab joylashtirish; uzilishsiz deploy, rollback, health-check.
+- TorexBuilder, Dockerfile, Nixpacks, Railpack va buildpack’lar bilan yigʻish.
+- Caddy orqali avtomatik HTTPS, domenlar, bir bosishda sslip.io manzili.
+- Bazalar va servislar, zaxira nusxalar, S3-mos fayl ombori, shablonlar.
+- Jamoa va rollar, passkey (WebAuthn), 2FA, unutilgan parolni GitHub yoki passkey orqali almashtirish.
+- GitHub App (tashkilotlar bilan), PR preview, Docker Compose, bir nechta server (SSH parol yoki kalit bilan).
+- Paneldan yangilash, loglar, metrikalar, audit jurnali, bildirishnomalar.

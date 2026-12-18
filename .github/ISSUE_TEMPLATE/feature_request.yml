@@ -1,0 +1,22 @@
+name: Taklif
+description: Yangi imkoniyat yoki yaxshilash
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qanday muammoni hal qiladi
+      description: Hozir nima qiyin yoki imkonsiz.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Taklif qilingan yechim
+      description: Qanday ishlashini xohlaysiz.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Koʻrib chiqilgan boshqa yoʻllar

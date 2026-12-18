@@ -91,6 +91,8 @@ COPY packages/shared/src packages/shared/src
 COPY packages/server/src packages/server/src
 COPY --from=web /app/packages/web/dist packages/web/dist
 COPY --from=web /app/packages/cli/dist packages/cli/dist
+# The licence, and the notices of everything shipped alongside (Apache-2.0 asks for its text to travel with the binary).
+COPY LICENSE THIRD_PARTY_NOTICES.md ./
 RUN find packages -name '*.test.ts' -delete && mkdir -p /var/lib/torexploy /run/torexploy && chmod 700 /var/lib/torexploy /run/torexploy
 
 ARG PLOY_COMMIT
@@ -98,6 +100,7 @@ ARG PLOY_BUILT_AT
 ENV PLOY_COMMIT=${PLOY_COMMIT} \
     PLOY_BUILT_AT=${PLOY_BUILT_AT}
 LABEL org.opencontainers.image.title="TorexPloy" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.source="https://github.com/To-Rex/TorexPloy" \
       org.opencontainers.image.revision="${PLOY_COMMIT}" \
       org.opencontainers.image.created="${PLOY_BUILT_AT}"
