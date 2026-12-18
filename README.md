@@ -9,6 +9,7 @@
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
   <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=versiya&color=0a7d4f" alt="versiya"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/litsenziya-MIT-blue.svg" alt="MIT"></a>
+  <a href="https://github.com/sponsors/To-Rex"><img src="https://img.shields.io/badge/homiylik-%E2%9D%A4-ea4aaa.svg" alt="Homiylik"></a>
 </p>
 
 <p align="center"><b>Oʻzbekcha</b> · <a href="README.en.md">English</a> · <a href="README.ru.md">Русский</a></p>
@@ -139,7 +140,7 @@ Loyiha tuzilishi, qoidalar va lokal Docker haqida: [CONTRIBUTING.md](CONTRIBUTIN
 
 ## Hissa qoʻshish
 
-Xato haqida xabar, taklif va pull request’lar qabul qilinadi: [CONTRIBUTING.md](CONTRIBUTING.md). Savol va gʻoyalar uchun [Discussions](https://github.com/To-Rex/TorexPloy/discussions) boʻlimi ochiq. Loyiha foydali boʻlsa, yulduzcha bosing: boshqalar ham topishi osonlashadi.
+Xato haqida xabar, taklif va pull request’lar qabul qilinadi: [CONTRIBUTING.md](CONTRIBUTING.md). Savol va gʻoyalar uchun [Discussions](https://github.com/To-Rex/TorexPloy/discussions) boʻlimi ochiq. Loyiha foydali boʻlsa, yulduzcha bosing: boshqalar ham topishi osonlashadi. Rivojlanishini qoʻllab-quvvatlamoqchi boʻlsangiz, [GitHub Sponsors](https://github.com/sponsors/To-Rex) orqali homiylik qilishingiz mumkin.
 
 ## Litsenziya
 

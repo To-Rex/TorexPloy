@@ -9,6 +9,7 @@
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
   <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=version&color=0a7d4f" alt="version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <a href="https://github.com/sponsors/To-Rex"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa.svg" alt="Sponsor"></a>
 </p>
 
 <p align="center"><a href="README.md">Oʻzbekcha</a> · <b>English</b> · <a href="README.ru.md">Русский</a></p>
@@ -139,7 +140,7 @@ Project layout, rules and local Docker notes: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome, in Uzbek, English or Russian: [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas have a home in [Discussions](https://github.com/To-Rex/TorexPloy/discussions). If the project is useful to you, a star helps other people find it.
+Bug reports, ideas and pull requests are welcome, in Uzbek, English or Russian: [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas have a home in [Discussions](https://github.com/To-Rex/TorexPloy/discussions). If the project is useful to you, a star helps other people find it. To support its development, you can sponsor it through [GitHub Sponsors](https://github.com/sponsors/To-Rex).
 
 ## License
 

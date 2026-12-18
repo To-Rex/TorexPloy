@@ -4,6 +4,11 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.1] - 2026-12-18
+
+### Qoʻshildi
+- Homiylik: repozitoriya sahifasida “Sponsor” tugmasi (`.github/FUNDING.yml`) va README’da GitHub Sponsors havolasi.
+
 ## [0.13.0] - 2026-12-18
 
 ### Qoʻshildi

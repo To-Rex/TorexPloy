@@ -9,6 +9,7 @@
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
   <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=версия&color=0a7d4f" alt="версия"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/лицензия-MIT-blue.svg" alt="MIT"></a>
+  <a href="https://github.com/sponsors/To-Rex"><img src="https://img.shields.io/badge/%D1%81%D0%BF%D0%BE%D0%BD%D1%81%D0%BE%D1%80-%E2%9D%A4-ea4aaa.svg" alt="Спонсор"></a>
 </p>
 
 <p align="center"><a href="README.md">Oʻzbekcha</a> · <a href="README.en.md">English</a> · <b>Русский</b></p>
@@ -139,7 +140,7 @@ npm run verify     # проверка типов + тесты + сборка п�
 
 ## Участие
 
-Сообщения об ошибках, предложения и pull request’ы приветствуются, на узбекском, русском или английском: [CONTRIBUTING.md](CONTRIBUTING.md). Для вопросов и идей открыт раздел [Discussions](https://github.com/To-Rex/TorexPloy/discussions). Если проект вам полезен, поставьте звезду: так его проще найти другим.
+Сообщения об ошибках, предложения и pull request’ы приветствуются, на узбекском, русском или английском: [CONTRIBUTING.md](CONTRIBUTING.md). Для вопросов и идей открыт раздел [Discussions](https://github.com/To-Rex/TorexPloy/discussions). Если проект вам полезен, поставьте звезду: так его проще найти другим. Поддержать разработку можно через [GitHub Sponsors](https://github.com/sponsors/To-Rex).
 
 ## Лицензия
 
