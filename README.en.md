@@ -9,6 +9,10 @@
   <a href="README.md"><img src="https://img.shields.io/badge/O%CA%BBzbekcha-0969da?style=for-the-badge" alt="Oʻzbekcha"></a>
   <a href="README.en.md"><img src="https://img.shields.io/badge/%E2%9C%93_English-1a7f37?style=for-the-badge" alt="✓ English"></a>
   <a href="README.ru.md"><img src="https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-0969da?style=for-the-badge" alt="Русский"></a>
+  <a href="README.de.md"><img src="https://img.shields.io/badge/Deutsch-0969da?style=for-the-badge" alt="Deutsch"></a>
+  <a href="README.fr.md"><img src="https://img.shields.io/badge/Fran%C3%A7ais-0969da?style=for-the-badge" alt="Français"></a>
+  <a href="README.es.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-0969da?style=for-the-badge" alt="Español"></a>
+  <a href="README.zh.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0969da?style=for-the-badge" alt="简体中文"></a>
 </p>
 
 <p align="center">
@@ -27,14 +31,14 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#why-torexploy">Why TorexPloy?</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#screenshots">Screenshots</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="#security">Security</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#license">License</a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/%F0%9F%9A%80-Quick_start-30363d?style=for-the-badge&labelColor=0969da" alt="Quick start"></a>
+  <a href="#why-torexploy"><img src="https://img.shields.io/badge/%F0%9F%92%A1-Why_TorexPloy%3F-30363d?style=for-the-badge&labelColor=0969da" alt="Why TorexPloy?"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/%E2%9C%A8-Features-30363d?style=for-the-badge&labelColor=0969da" alt="Features"></a>
+  <a href="#screenshots"><img src="https://img.shields.io/badge/%F0%9F%93%B8-Screenshots-30363d?style=for-the-badge&labelColor=0969da" alt="Screenshots"></a>
+  <a href="#documentation"><img src="https://img.shields.io/badge/%F0%9F%93%9A-Documentation-30363d?style=for-the-badge&labelColor=0969da" alt="Documentation"></a>
+  <a href="#security"><img src="https://img.shields.io/badge/%F0%9F%94%92-Security-30363d?style=for-the-badge&labelColor=0969da" alt="Security"></a>
+  <a href="#development"><img src="https://img.shields.io/badge/%F0%9F%94%A7-Development-30363d?style=for-the-badge&labelColor=0969da" alt="Development"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/%F0%9F%93%84-License-30363d?style=for-the-badge&labelColor=0969da" alt="License"></a>
 </p>
 
 ## Quick start

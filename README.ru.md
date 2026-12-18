@@ -9,13 +9,17 @@
   <a href="README.md"><img src="https://img.shields.io/badge/O%CA%BBzbekcha-0969da?style=for-the-badge" alt="Oʻzbekcha"></a>
   <a href="README.en.md"><img src="https://img.shields.io/badge/English-0969da?style=for-the-badge" alt="English"></a>
   <a href="README.ru.md"><img src="https://img.shields.io/badge/%E2%9C%93_%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-1a7f37?style=for-the-badge" alt="✓ Русский"></a>
+  <a href="README.de.md"><img src="https://img.shields.io/badge/Deutsch-0969da?style=for-the-badge" alt="Deutsch"></a>
+  <a href="README.fr.md"><img src="https://img.shields.io/badge/Fran%C3%A7ais-0969da?style=for-the-badge" alt="Français"></a>
+  <a href="README.es.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-0969da?style=for-the-badge" alt="Español"></a>
+  <a href="README.zh.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0969da?style=for-the-badge" alt="简体中文"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
-  <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=версия&color=0a7d4f" alt="версия"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/лицензия-MIT-blue.svg" alt="MIT"></a>
+  <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=0a7d4f" alt="версия"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-blue.svg" alt="MIT"></a>
   <a href="https://github.com/sponsors/To-Rex"><img src="https://img.shields.io/badge/%D1%81%D0%BF%D0%BE%D0%BD%D1%81%D0%BE%D1%80-%E2%9D%A4-ea4aaa.svg" alt="Спонсор"></a>
 </p>
 
@@ -27,14 +31,14 @@
 </p>
 
 <p align="center">
-  <a href="#быстрый-старт">Быстрый старт</a> ·
-  <a href="#почему-torexploy">Почему TorexPloy?</a> ·
-  <a href="#возможности">Возможности</a> ·
-  <a href="#скриншоты">Скриншоты</a> ·
-  <a href="#документация">Документация</a> ·
-  <a href="#безопасность">Безопасность</a> ·
-  <a href="#разработка">Разработка</a> ·
-  <a href="#лицензия">Лицензия</a>
+  <a href="#быстрый-старт"><img src="https://img.shields.io/badge/%F0%9F%9A%80-%D0%91%D1%8B%D1%81%D1%82%D1%80%D1%8B%D0%B9_%D1%81%D1%82%D0%B0%D1%80%D1%82-30363d?style=for-the-badge&labelColor=0969da" alt="Быстрый старт"></a>
+  <a href="#почему-torexploy"><img src="https://img.shields.io/badge/%F0%9F%92%A1-%D0%9F%D0%BE%D1%87%D0%B5%D0%BC%D1%83_TorexPloy%3F-30363d?style=for-the-badge&labelColor=0969da" alt="Почему TorexPloy?"></a>
+  <a href="#возможности"><img src="https://img.shields.io/badge/%E2%9C%A8-%D0%92%D0%BE%D0%B7%D0%BC%D0%BE%D0%B6%D0%BD%D0%BE%D1%81%D1%82%D0%B8-30363d?style=for-the-badge&labelColor=0969da" alt="Возможности"></a>
+  <a href="#скриншоты"><img src="https://img.shields.io/badge/%F0%9F%93%B8-%D0%A1%D0%BA%D1%80%D0%B8%D0%BD%D1%88%D0%BE%D1%82%D1%8B-30363d?style=for-the-badge&labelColor=0969da" alt="Скриншоты"></a>
+  <a href="#документация"><img src="https://img.shields.io/badge/%F0%9F%93%9A-%D0%94%D0%BE%D0%BA%D1%83%D0%BC%D0%B5%D0%BD%D1%82%D0%B0%D1%86%D0%B8%D1%8F-30363d?style=for-the-badge&labelColor=0969da" alt="Документация"></a>
+  <a href="#безопасность"><img src="https://img.shields.io/badge/%F0%9F%94%92-%D0%91%D0%B5%D0%B7%D0%BE%D0%BF%D0%B0%D1%81%D0%BD%D0%BE%D1%81%D1%82%D1%8C-30363d?style=for-the-badge&labelColor=0969da" alt="Безопасность"></a>
+  <a href="#разработка"><img src="https://img.shields.io/badge/%F0%9F%94%A7-%D0%A0%D0%B0%D0%B7%D1%80%D0%B0%D0%B1%D0%BE%D1%82%D0%BA%D0%B0-30363d?style=for-the-badge&labelColor=0969da" alt="Разработка"></a>
+  <a href="#лицензия"><img src="https://img.shields.io/badge/%F0%9F%93%84-%D0%9B%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-30363d?style=for-the-badge&labelColor=0969da" alt="Лицензия"></a>
 </p>
 
 ## Быстрый старт

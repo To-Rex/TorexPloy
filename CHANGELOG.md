@@ -4,6 +4,14 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.3] - 2026-12-18
+
+### Qoʻshildi
+- README nemis (`README.de.md`), fransuz (`README.fr.md`), ispan (`README.es.md`) va xitoy (`README.zh.md`) tillarida ham bor; til tanlash qatorida endi yetti til.
+
+### Oʻzgardi
+- README: boʻlimlarga oʻtish havolalari (Tez boshlash, Imkoniyatlar, Hujjatlar va boshqalar) belgili tugmalar koʻrinishida.
+
 ## [0.13.2] - 2026-12-18
 
 ### Oʻzgardi

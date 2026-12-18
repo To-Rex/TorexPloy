@@ -9,6 +9,10 @@
   <a href="README.md"><img src="https://img.shields.io/badge/%E2%9C%93_O%CA%BBzbekcha-1a7f37?style=for-the-badge" alt="✓ Oʻzbekcha"></a>
   <a href="README.en.md"><img src="https://img.shields.io/badge/English-0969da?style=for-the-badge" alt="English"></a>
   <a href="README.ru.md"><img src="https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-0969da?style=for-the-badge" alt="Русский"></a>
+  <a href="README.de.md"><img src="https://img.shields.io/badge/Deutsch-0969da?style=for-the-badge" alt="Deutsch"></a>
+  <a href="README.fr.md"><img src="https://img.shields.io/badge/Fran%C3%A7ais-0969da?style=for-the-badge" alt="Français"></a>
+  <a href="README.es.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-0969da?style=for-the-badge" alt="Español"></a>
+  <a href="README.zh.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0969da?style=for-the-badge" alt="简体中文"></a>
 </p>
 
 <p align="center">
@@ -27,14 +31,14 @@
 </p>
 
 <p align="center">
-  <a href="#tez-boshlash">Tez boshlash</a> ·
-  <a href="#nega-torexploy">Nega TorexPloy?</a> ·
-  <a href="#imkoniyatlar">Imkoniyatlar</a> ·
-  <a href="#skrinshotlar">Skrinshotlar</a> ·
-  <a href="#hujjatlar">Hujjatlar</a> ·
-  <a href="#xavfsizlik">Xavfsizlik</a> ·
-  <a href="#ishlab-chiqish">Ishlab chiqish</a> ·
-  <a href="#litsenziya">Litsenziya</a>
+  <a href="#tez-boshlash"><img src="https://img.shields.io/badge/%F0%9F%9A%80-Tez_boshlash-30363d?style=for-the-badge&labelColor=0969da" alt="Tez boshlash"></a>
+  <a href="#nega-torexploy"><img src="https://img.shields.io/badge/%F0%9F%92%A1-Nega_TorexPloy%3F-30363d?style=for-the-badge&labelColor=0969da" alt="Nega TorexPloy?"></a>
+  <a href="#imkoniyatlar"><img src="https://img.shields.io/badge/%E2%9C%A8-Imkoniyatlar-30363d?style=for-the-badge&labelColor=0969da" alt="Imkoniyatlar"></a>
+  <a href="#skrinshotlar"><img src="https://img.shields.io/badge/%F0%9F%93%B8-Skrinshotlar-30363d?style=for-the-badge&labelColor=0969da" alt="Skrinshotlar"></a>
+  <a href="#hujjatlar"><img src="https://img.shields.io/badge/%F0%9F%93%9A-Hujjatlar-30363d?style=for-the-badge&labelColor=0969da" alt="Hujjatlar"></a>
+  <a href="#xavfsizlik"><img src="https://img.shields.io/badge/%F0%9F%94%92-Xavfsizlik-30363d?style=for-the-badge&labelColor=0969da" alt="Xavfsizlik"></a>
+  <a href="#ishlab-chiqish"><img src="https://img.shields.io/badge/%F0%9F%94%A7-Ishlab_chiqish-30363d?style=for-the-badge&labelColor=0969da" alt="Ishlab chiqish"></a>
+  <a href="#litsenziya"><img src="https://img.shields.io/badge/%F0%9F%93%84-Litsenziya-30363d?style=for-the-badge&labelColor=0969da" alt="Litsenziya"></a>
 </p>
 
 ## Tez boshlash

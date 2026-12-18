@@ -36,6 +36,7 @@ Muhit oʻzgaruvchilari: [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Tuzilma 
 - **Kam kod.** Mavjud yordamchi funksiya va komponentlardan foydalaning. Yangi bogʻliqlik (npm paketi) faqat jiddiy sabab boʻlsa qoʻshiladi.
 - **Testlar.** Yangi mantiq oʻz testi bilan keladi (`*.test.ts`, fayl yonida, `node:test`). Xato tuzatilsa, avval uni takrorlaydigan test yoziladi.
 - **Tillar.** Interfeysdagi har bir yangi matn `packages/web/src/i18n/uz.ts`ga va qolgan til fayllariga (`ru`, `en`, `kaa`, `ky`, `tg`, `kk`, `tk`) yoziladi. Oʻzbek kirill va yangi lotin avtomatik hosil boʻladi. `catalogs.test.ts` kalitlar va `{oʻrin}`lar bir xilligini tekshiradi.
+- **README.** Yetti tilda yuritiladi: `README.md` (oʻzbekcha), `README.en.md`, `README.ru.md`, `README.de.md`, `README.fr.md`, `README.es.md`, `README.zh.md`. Birini oʻzgartirsangiz, qolganlarini ham yangilang yoki pull request’da qaysilari qolganini yozing.
 - **Xavfsizlik.** Kiruvchi maʼlumot zod sxemasi bilan tekshiriladi, sirlar shifrlangan holda saqlanadi va loglarga tushmaydi, har bir amal foydalanuvchi roli bilan cheklanadi.
 - **Bogʻliqlik qoʻshilsa** `npm run notices` ni ishga tushiring: u `THIRD_PARTY_NOTICES.md`ni yangilaydi va MIT bilan mos kelmaydigan litsenziyani rad etadi.
 - **Izohlar va commit xabarlari ingliz tilida.** Commit sarlavhasi: `Soha: nima oʻzgardi` koʻrinishida, masalan `Domains: redirect www to the apex`.
