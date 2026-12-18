@@ -42,7 +42,7 @@ Versiya raqami (`package.json`, yon panel pastida koʻrinadi) har bir oʻzgarish
 Ikki rejim bor:
 
 - **Manbadan (default).** `install.sh` qaysi GitHub repozitoriya va branch’dan qurgan boʻlsa (`PLOY_UPDATE_REPO`, `PLOY_UPDATE_BRANCH`), yangilovchi shu branch’ning yangi commit’ini klon qilib, image’ni serverning oʻzida yigʻadi (`torexploy:latest`).
-- **Tayyor image.** Oʻrnatishda `TORXPLOY_IMAGE=ghcr.io/to-rex/torexploy:main` berilgan boʻlsa, yangilovchi shu image’ni qayta tortadi (`PLOY_UPDATE_IMAGE`). GHCR’dagi paket ochiq boʻlishi kerak (yopiq paket uchun serverda `docker login ghcr.io` qilingan boʻlishi kerak). Image har `main` push’ida GitHub Actions (`.github/workflows/image.yml`) orqali `linux/amd64` va `linux/arm64` uchun quriladi.
+- **Tayyor image.** Oʻrnatishda `TORXPLOY_IMAGE=ghcr.io/to-rex/torexploy:main` berilgan boʻlsa, yangilovchi shu image’ni qayta tortadi (`PLOY_UPDATE_IMAGE`). GHCR’dagi paket ochiq boʻlishi kerak (yopiq paket uchun serverda `docker login ghcr.io` qilingan boʻlishi kerak). Image har `main` push’ida GitHub Actions (`.github/workflows/image.yml`) orqali `linux/amd64` va `linux/arm64` uchun quriladi. Har bir versiyaning oʻz tegi ham bor (masalan `ghcr.io/to-rex/torexploy:0.13.0`): shu teg bilan oʻrnatilgan panel aynan oʻsha versiyada qoladi. Paneldagi **Yangilash** tugmasi oʻsha tegni qayta tortadi, shuning uchun keyingi versiyaga oʻtishda oʻrnatish buyrugʻini yangi teg bilan ishga tushiring: `sudo TORXPLOY_IMAGE=ghcr.io/to-rex/torexploy:0.14.0 sh deploy/install.sh update`.
 
 Qoʻlda yangilash ham ishlaydi:
 

@@ -4,6 +4,14 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.0] - 2026-12-18
+
+### Qoʻshildi
+- GitHub release’lar: yangi versiya `main`ga tushib, CI oʻtgach, `v<versiya>` tegi va release oʻzi yaratiladi, matni shu fayldagi boʻlimdan olinadi (`.github/workflows/release.yml`, `scripts/release-notes.sh`).
+- Image endi versiya tegi bilan ham chiqadi (`ghcr.io/to-rex/torexploy:<versiya>`): oʻrnatishni aniq versiyaga bogʻlash mumkin.
+- Savol va gʻoyalar uchun Discussions boʻlimi: README va issue shakllaridan havola.
+- Repozitoriya uchun muqova rasmi (`.github/social-preview.png`).
+
 ## [0.12.2] - 2026-12-18
 
 ### Tuzatildi

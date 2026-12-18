@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=версия&color=0a7d4f" alt="версия"></a>
+  <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=версия&color=0a7d4f" alt="версия"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/лицензия-MIT-blue.svg" alt="MIT"></a>
 </p>
 
@@ -109,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/To-Rex/TorexPloy/main/deploy/instal
 | [Возможности](docs/FEATURES.md) | Полный список; загрузка папки или zip, файловое хранилище, консоль базы, TorexAi, CLI и MCP, перенос проекта, языки |
 | [Настройка](docs/CONFIGURATION.md) | Переменные окружения установочного скрипта и панели |
 | [Архитектура](docs/ARCHITECTURE.md) | Устройство и проектные решения |
-| [История изменений](CHANGELOG.md) | Что изменилось в каждой версии |
+| [История изменений](CHANGELOG.md) | Что изменилось в каждой версии; сами версии на странице [Releases](https://github.com/To-Rex/TorexPloy/releases) |
 
 ## Безопасность
 
@@ -139,7 +139,7 @@ npm run verify     # проверка типов + тесты + сборка п�
 
 ## Участие
 
-Сообщения об ошибках, предложения и pull request’ы приветствуются, на узбекском, русском или английском: [CONTRIBUTING.md](CONTRIBUTING.md).
+Сообщения об ошибках, предложения и pull request’ы приветствуются, на узбекском, русском или английском: [CONTRIBUTING.md](CONTRIBUTING.md). Для вопросов и идей открыт раздел [Discussions](https://github.com/To-Rex/TorexPloy/discussions). Если проект вам полезен, поставьте звезду: так его проще найти другим.
 
 ## Лицензия
 

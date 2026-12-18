@@ -1,0 +1,36 @@
+# A GitHub release for every new version: when ci passes on main and package.json carries a version that has no
+# release yet, the tag v<version> and a release are created, with that version's section of CHANGELOG.md as notes.
+# `npm run bump` + push is the whole release procedure. The image for the version is tagged by image.yml.
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Release the version if it is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          version=$(jq -r .version package.json)
+          tag="v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already released"
+            exit 0
+          fi
+          sh scripts/release-notes.sh "$version" > notes.md
+          gh release create "$tag" --target "$SHA" --title "TorexPloy $version" --notes-file notes.md

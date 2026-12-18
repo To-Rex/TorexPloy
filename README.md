@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=versiya&color=0a7d4f" alt="versiya"></a>
+  <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=versiya&color=0a7d4f" alt="versiya"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/litsenziya-MIT-blue.svg" alt="MIT"></a>
 </p>
 
@@ -107,7 +107,7 @@ Har birining tafsiloti: [docs/FEATURES.md](docs/FEATURES.md).
 | [Imkoniyatlar](docs/FEATURES.md) | Toʻliq roʻyxat; papka yoki zip yuklash, fayl ombori, baza konsoli, TorexAi, CLI va MCP, loyihani koʻchirish, tillar |
 | [Sozlash](docs/CONFIGURATION.md) | Oʻrnatish skripti va panelning muhit oʻzgaruvchilari |
 | [Arxitektura](docs/ARCHITECTURE.md) | Tuzilma va dizayn qarorlari |
-| [Oʻzgarishlar tarixi](CHANGELOG.md) | Har bir versiyada nima oʻzgargani |
+| [Oʻzgarishlar tarixi](CHANGELOG.md) | Har bir versiyada nima oʻzgargani; versiyalarning oʻzi [Releases](https://github.com/To-Rex/TorexPloy/releases) sahifasida |
 
 Panelning oʻzida ham **Qoʻllanma** sahifasi bor: qidiruv bilan, oʻnta tilda.
 
@@ -139,7 +139,7 @@ Loyiha tuzilishi, qoidalar va lokal Docker haqida: [CONTRIBUTING.md](CONTRIBUTIN
 
 ## Hissa qoʻshish
 
-Xato haqida xabar, taklif va pull request’lar qabul qilinadi: [CONTRIBUTING.md](CONTRIBUTING.md).
+Xato haqida xabar, taklif va pull request’lar qabul qilinadi: [CONTRIBUTING.md](CONTRIBUTING.md). Savol va gʻoyalar uchun [Discussions](https://github.com/To-Rex/TorexPloy/discussions) boʻlimi ochiq. Loyiha foydali boʻlsa, yulduzcha bosing: boshqalar ham topishi osonlashadi.
 
 ## Litsenziya
 

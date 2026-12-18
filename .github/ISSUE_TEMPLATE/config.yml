@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Savol yoki muhokama
+    url: https://github.com/To-Rex/TorexPloy/discussions
+    about: Savol, gʻoya va oʻz tajribangiz uchun Discussions boʻlimi. Oʻzbek, rus yoki ingliz tilida yozing.
   - name: Xavfsizlik zaifligi
     url: https://github.com/To-Rex/TorexPloy/security/advisories/new
     about: Zaiflikni ochiq issue qilib yozmang, shu yerda yopiq xabar yuboring.

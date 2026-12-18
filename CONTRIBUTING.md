@@ -47,7 +47,7 @@ Muhit oʻzgaruvchilari: [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Tuzilma 
 3. `CHANGELOG.md`dagi “Kutilmoqda” boʻlimiga bir-ikki qator yozing.
 4. Pull request oching va shablonni toʻldiring. Interfeys oʻzgargan boʻlsa, skrinshot qoʻshing.
 
-Versiyani `npm run bump` bilan loyiha egasi oshiradi (tuzatish uchun `patch`, yangi imkoniyat uchun `minor`); pull request’da versiyaga tegmang.
+Versiyani `npm run bump` bilan loyiha egasi oshiradi (tuzatish uchun `patch`, yangi imkoniyat uchun `minor`); pull request’da versiyaga tegmang. Yangi versiya `main`ga tushib, CI oʻtgach, GitHub release va image tegi oʻzi yaratiladi (`.github/workflows/release.yml`).
 
 ## Litsenziya
 

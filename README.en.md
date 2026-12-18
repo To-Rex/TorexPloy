@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=version&color=0a7d4f" alt="version"></a>
+  <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=version&color=0a7d4f" alt="version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
 </p>
 
@@ -109,7 +109,7 @@ The detailed documents are written in Uzbek for now. The panel itself has a sear
 | [Features](docs/FEATURES.md) | The full list; folder or zip uploads, file storage, the database console, TorexAi, CLI and MCP, moving a project, languages |
 | [Configuration](docs/CONFIGURATION.md) | Environment variables of the install script and of the panel |
 | [Architecture](docs/ARCHITECTURE.md) | Structure and design decisions |
-| [Changelog](CHANGELOG.md) | What changed in each version |
+| [Changelog](CHANGELOG.md) | What changed in each version; the versions themselves are on the [Releases](https://github.com/To-Rex/TorexPloy/releases) page |
 
 ## Security
 
@@ -139,7 +139,7 @@ Project layout, rules and local Docker notes: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome, in Uzbek, English or Russian: [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, ideas and pull requests are welcome, in Uzbek, English or Russian: [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas have a home in [Discussions](https://github.com/To-Rex/TorexPloy/discussions). If the project is useful to you, a star helps other people find it.
 
 ## License
 
