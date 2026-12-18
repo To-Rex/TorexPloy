@@ -8,7 +8,7 @@ TorexPloy’ga yordam bermoqchi boʻlganingiz uchun rahmat. Xato haqida xabar, t
 
 ## Ishga tushirish
 
-Node.js 26 kerak. Deploy funksiyalari uchun lokal Docker ham kerak (Docker Desktop, OrbStack yoki Colima).
+Node.js 26 kerak (sinovdan shu versiyada oʻtgan; server TypeScript’ni build’siz, toʻgʻridan-toʻgʻri ishga tushiradi).
 
 ```sh
 npm install
@@ -17,7 +17,9 @@ npm run dev:web    # panel: http://localhost:5173
 npm run verify     # turlar tekshiruvi + testlar + build
 ```
 
-Muhit oʻzgaruvchilari va boshqa tafsilotlar: [README, “Ishlab chiqish”](README.md#ishlab-chiqish). Tuzilma va dizayn qarorlari: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Deploy funksiyalari uchun lokal Docker kerak (Docker Desktop, OrbStack yoki Colima). Soket va `buildx`/`compose` plaginlari avtomatik topiladi; Mac'da ilovalar `http://<ilova>-<kod>.localhost` manzilida ochiladi. Caddy bilan integratsiya testi `PLOY_TEST_CADDY=/path/to/caddy`, S3 testlari esa `PLOY_TEST_WEED=/path/to/weed` (SeaweedFS) boʻlganda ishlaydi.
+
+Muhit oʻzgaruvchilari: [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Tuzilma va dizayn qarorlari: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Loyiha tuzilishi
 

@@ -1,0 +1,87 @@
+# Oʻrnatish, yangilash va serverlar
+
+[← README](../README.md) · [Imkoniyatlar](FEATURES.md) · [Sozlash](CONFIGURATION.md) · [Arxitektura](ARCHITECTURE.md)
+
+Bu sahifada: [oʻrnatish](#oʻrnatish), [yangilash](#yangilash), [zaxira nusxa](#zaxira-nusxa), [tiklash buyruqlari](#tiklash-buyruqlari), [qoʻshimcha server ulash](#qoʻshimcha-server-ulash).
+
+## Oʻrnatish
+
+Talablar: 64-bit Linux server (Ubuntu 22.04+ yoki Debian 12+ tavsiya etiladi), kamida 2 GB RAM, ochiq 80 va 443 portlar, root kirish.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/To-Rex/TorexPloy/main/deploy/install.sh \
+  | sudo TORXPLOY_SOURCE=https://github.com/To-Rex/TorexPloy.git TORXPLOY_PORT=2003 sh
+```
+
+`TORXPLOY_PORT` — domen sozlanguncha panel ochiladigan port (standart `3000`, `0` — ochilmaydi); `TORXPLOY_REF` — branch (standart `main`); `TORXPLOY_IMAGE` — serverda yigʻish oʻrniga tayyor image. Repozitoriyani oʻzingiz klon qilib ham oʻrnatish mumkin:
+
+```sh
+git clone https://github.com/To-Rex/TorexPloy.git && cd TorexPloy
+sudo sh deploy/install.sh
+```
+
+Skript kerak boʻlsa Docker’ni oʻrnatadi, control-plane image’ini yigʻadi va `ploy-control` konteynerini ishga tushiradi. Soʻng:
+
+1. `http://<server-ip>:2003` manzilini oching (port `TORXPLOY_PORT`da berilgani; berilmasa `3000`) va administrator hisobini yarating.
+2. **Sozlamalar → Veb-server** boʻlimida panel domenini kiriting (masalan, `deploy.example.uz`; A yozuvi serverga yoʻnaltirilgan boʻlishi kerak). Shundan keyin panel HTTPS orqali ochiladi.
+   Domeningiz boʻlmasa, shu sahifadagi **`<IP>.sslip.io` manzilidan foydalanish** havolasini bosing: `<IP>.sslip.io` nomi serverga oʻzi yoʻnaladi va sertifikat avtomatik olinadi (80 va 443 portlar ochiq boʻlishi kerak). IP manzil orqali kirish har doim ishlaydi.
+3. Ixtiyoriy: ilovalar uchun wildcard domen (`*.apps.example.uz`) qoʻshing. Har bir yangi ilova avtomatik manzil oladi.
+4. **Sozlamalar → Git** boʻlimida “GitHub App yaratish” tugmasini bosing. Ilova sizning nomingizdan yaratiladi, webhook avtomatik sozlanadi.
+   App ochiq (public) qilib yaratiladi, shuning uchun uni keyin siz boshqaradigan istalgan hisob yoki tashkilotga oʻrnatish mumkin (“Hisob yoki tashkilotga oʻrnatish”). Tashkilot nomidan yaratish uchun “Tashkilot”ni tanlab login’ini kiriting (unda egasi boʻlishingiz kerak). Tashkilot egasi oʻrnatish soʻrovini keyinroq tasdiqlasa, oʻrnatish “Kutilayotgan oʻrnatishlar”da chiqadi va bir bosishda jamoaga biriktiriladi.
+   Oldingi versiyalarda yaratilgan App yopiq (private) boʻlib, faqat oʻz hisobiga oʻrnatiladi: panel buni koʻrsatadi; GitHub’da App sozlamalaridan (Advanced → Make public) uni ochiq qiling yoki uzib, tashkilot nomidan qayta yarating.
+   GitHub App bu versiyadan oldin yaratilgan boʻlsa, PR preview uchun uning sozlamalarida **Pull requests: Read and write** ruxsatini va **Pull request** hodisasini yoqing, soʻng oʻrnatishda yangi ruxsatni tasdiqlang.
+
+Domen sozlangandan keyin ochiq portni yopib qoʻyish mumkin: xuddi shu oʻrnatish buyrugʻini `TORXPLOY_PORT=0` bilan va oxirida `sh -s update` deb ishga tushiring (klon qilingan boʻlsa: `sudo TORXPLOY_PORT=0 sh deploy/install.sh update`).
+
+### Yangilash
+
+Panel oʻzini oʻzi yangilaydi. Kuzatilayotgan branch (`main`) oldinga ketganini har 6 soatda GitHub orqali tekshiradi; yangi commit bor boʻlsa yon panelda **Yangilanish mavjud** tugmasi chiqadi, **Sozlamalar → Veb-server** boʻlimida esa oʻzgarishlar roʻyxati va **Yangilash** tugmasi. Yangilashni instansiya administratori va uning jamoasidagi admin yoki egalar boshlay oladi; ular oynani yon panel pastidagi versiya yozuvini bosib ham ochadi. Boshqa jamoaning egasi yangilanishni koʻradi, lekin boshlay olmaydi. Bosilganda `ploy-updater` nomli vaqtinchalik konteyner ishga tushadi: u yangi image’ni tayyorlaydi, `ploy-control`ni xuddi shu portlar, disklar va tarmoqlar bilan qayta yaratadi, `/api/health` javob berishini kutadi va eskisini oʻchiradi. Yangi versiya koʻtarilmasa, eskisi qaytariladi va xato paneldagi holatda koʻrinadi. Ilovalar, bazalar va proxy bu vaqtda toʻxtamaydi; panelning oʻzi bir necha soniya ochilmaydi.
+
+Versiya raqami (`package.json`, yon panel pastida koʻrinadi) har bir oʻzgarish bilan oshadi: tuzatish uchun oxirgi raqam (`npm run bump -- patch`), yangi imkoniyat uchun oʻrtadagisi (`npm run bump -- minor`). Yangilanishni panel bu raqamga emas, commit’larga qarab topadi; raqam odamlar uchun, nima ishlayotganini bir qarashda bilish uchun.
+
+Ikki rejim bor:
+
+- **Manbadan (default).** `install.sh` qaysi GitHub repozitoriya va branch’dan qurgan boʻlsa (`PLOY_UPDATE_REPO`, `PLOY_UPDATE_BRANCH`), yangilovchi shu branch’ning yangi commit’ini klon qilib, image’ni serverning oʻzida yigʻadi (`torexploy:latest`).
+- **Tayyor image.** Oʻrnatishda `TORXPLOY_IMAGE=ghcr.io/to-rex/torexploy:main` berilgan boʻlsa, yangilovchi shu image’ni qayta tortadi (`PLOY_UPDATE_IMAGE`). GHCR’dagi paket ochiq boʻlishi kerak (yopiq paket uchun serverda `docker login ghcr.io` qilingan boʻlishi kerak). Image har `main` push’ida GitHub Actions (`.github/workflows/image.yml`) orqali `linux/amd64` va `linux/arm64` uchun quriladi.
+
+Qoʻlda yangilash ham ishlaydi:
+
+```sh
+git pull && sudo sh deploy/install.sh update
+```
+
+Ikkala yoʻlda ham faqat control-plane konteyneri almashtiriladi. Docker’siz ishga tushirilgan panel (ishlab chiqish) `manual` rejimda: yangilanish haqida xabar beradi, lekin oʻzi qoʻllay olmaydi.
+
+### Zaxira nusxa
+
+Barcha holat `/var/lib/torexploy` katalogida saqlanadi: SQLite bazasi, `secret.key` (shifrlash kaliti), loglar va DB zaxira nusxalari. Ishlab turgan tizimdan izchil nusxa olish:
+
+```sh
+docker exec ploy-control node packages/server/src/cli.ts backup /var/lib/torexploy/torexploy-backup.db
+```
+
+`secret.key` faylisiz saqlangan sirlar (env oʻzgaruvchilar, SSH kalitlar, parollar) ochilmaydi. Uni baza bilan birga saqlang.
+
+### Tiklash buyruqlari
+
+Parol esdan chiqqan, lekin panelga GitHub yoki passkey bilan kira olsangiz, buyruq kerak emas: Sozlamalar → Xavfsizlik sahifasida **Parolni unutdingizmi?** havolasini bosib, oʻzingizni bogʻlangan GitHub hisobi yoki passkey bilan tasdiqlang va yangi parol oʻrnating. Panelga umuman kira olmasangiz:
+
+```sh
+docker exec ploy-control node packages/server/src/cli.ts reset-password admin@example.uz
+docker exec ploy-control node packages/server/src/cli.ts disable-2fa admin@example.uz
+docker exec ploy-control node packages/server/src/cli.ts info
+```
+
+## Qoʻshimcha server ulash
+
+**Serverlar → Server qoʻshish** boʻlimida IP manzil, SSH port va foydalanuvchini kiriting, soʻng serverga qanday kirishni tanlang:
+
+- **Parol bilan** — eng oson yoʻl. Parol faqat bir marta, TorexPloy oʻzi yaratgan ed25519 kalitni serverdagi `~/.ssh/authorized_keys` ga yozish uchun ishlatiladi va saqlanmaydi; keyingi ulanishlar faqat kalit bilan. Serverda parol bilan kirish oʻchirilgan boʻlsa (`PasswordAuthentication no`), panel buni aytadi — keyingi usullardan birini tanlang.
+- **Shaxsiy kalit bilan** — oʻz kalitingizni (OpenSSH yoki PEM: `id_ed25519`, `id_rsa`) joylashtiring; parol bilan himoyalangan boʻlsa, parolini ham kiriting. Kalit parolsiz holga keltirilib, shifrlangan holda saqlanadi.
+- **Kalitni qoʻlda qoʻshish** — TorexPloy kalit yaratadi va uni `authorized_keys` ga qoʻshish buyrugʻini koʻrsatadi; keyin “Ulanishni tekshirish”ni bosing.
+
+Parol yoki kalit kiritilganda server darhol, orqa fonda tekshiriladi (sahifada “Ulanmoqda” holati koʻrinadi). Keyinchalik “Ulanishni tahrirlash” orqali parol yoki kalitni qaytadan berish mumkin — masalan, birinchi urinishda parol notoʻgʻri boʻlsa. Tekshiruvda:
+
+- host kaliti saqlanadi (keyingi ulanishlarda qatʼiy tekshiriladi);
+- Docker tekshiriladi (yoʻq boʻlsa, bir bosishda oʻrnatish mumkin);
+- serverda platforma tarmogʻi va Caddy proxy ishga tushiriladi.

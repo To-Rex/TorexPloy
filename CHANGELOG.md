@@ -4,6 +4,16 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.12.1] - 2026-12-18
+
+### Oʻzgardi
+- README qayta yozildi: tepada panelning haqiqiy skrinshotlari (yorugʻ va qorongʻi temada), bir buyruqli “Tez boshlash”, “Nega TorexPloy?” boʻlimi, guruhlangan qisqa imkoniyatlar roʻyxati, mundarija, versiya va image nishonlari.
+- README ingliz (`README.en.md`) va rus (`README.ru.md`) tillarida ham bor, tepada til havolalari bilan.
+- Tafsilotlar `docs/`ga koʻchirildi: `INSTALLATION.md` (oʻrnatish, yangilash, zaxira nusxa, tiklash buyruqlari, qoʻshimcha server), `FEATURES.md` (imkoniyatlarning toʻliq tavsifi), `CONFIGURATION.md` (muhit oʻzgaruvchilari va oʻrnatish skripti sozlamalari).
+
+### Tuzatildi
+- Oʻrnatish qoʻllanmasida port (buyruqdagi `2003`) va menyu nomi (“Sozlamalar → Git”) paneldagi bilan mos keltirildi.
+
 ## [0.12.0] - 2026-12-18
 
 ### Qoʻshildi
