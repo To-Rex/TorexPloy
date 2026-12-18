@@ -132,6 +132,7 @@ async function panel() {
       child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
       child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
       child.on('close', (code) => resolve({ code, stdout, stderr }));
+      child.stdin.on('error', () => {}); // the command may exit before reading its stdin
       child.stdin.end(input ?? '');
     });
   return { ctx, dir, url: `http://127.0.0.1:${listening.port}`, token, run, close: listening.close, team };

@@ -33,6 +33,12 @@ test('stdin can be piped into the child', async () => {
   assert.equal(result.stdout, 'piped payload');
 });
 
+test('a child that exits without reading its stdin does not break the caller', async () => {
+  // More than a pipe holds, so the rest of the write meets a closed pipe (EPIPE).
+  const result = await runProcess('true', [], { stdin: 'x'.repeat(4 * 1024 * 1024) });
+  assert.equal(result.code, 0);
+});
+
 test('cwd is honored', async () => {
   const result = await runProcess(NODE, ['-e', 'process.stdout.write(process.cwd())'], { cwd: '/tmp' });
   assert.equal(result.stdout.replace(/\/private\/tmp$/, '/tmp'), '/tmp');

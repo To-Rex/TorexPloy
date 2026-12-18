@@ -4,6 +4,11 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.12.2] - 2026-12-18
+
+### Tuzatildi
+- Buyruq oʻziga berilgan kirish maʼlumotini (stdin) oʻqimasdan tugasa, panel jarayoni “write EPIPE” xatosi bilan yiqilishi mumkin edi. Endi bunday holat buyruqning oddiy natijasi sifatida qaytadi. CI’da vaqti-vaqti bilan yiqiladigan testlar ham shu sababdan edi.
+
 ## [0.12.1] - 2026-12-18
 
 ### Oʻzgardi

@@ -168,6 +168,8 @@ export function runProcess(command: string, args: string[], options: RunProcessO
       });
     });
 
+    // A child may exit without reading its stdin; that is its exit code's story, not an uncaught EPIPE.
+    child.stdin?.on('error', () => {});
     if (options.stdin !== undefined) {
       child.stdin?.end(options.stdin);
     } else {

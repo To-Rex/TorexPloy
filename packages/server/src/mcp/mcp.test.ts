@@ -32,6 +32,7 @@ const localShell: HostShell = (_serverId, command, options) =>
     child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
     child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
     child.on('close', (code) => resolve({ code, stdout, stderr, timedOut: false }));
+    child.stdin.on('error', () => {}); // the command may exit before reading its stdin
     child.stdin.end(options.stdin ?? '');
   });
 
