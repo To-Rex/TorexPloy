@@ -4,6 +4,11 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.2] - 2026-12-18
+
+### Oʻzgardi
+- README: til tanlash endi sarlavha ostidagi yirik tugmalar (“🌐 Til · Language · Язык”), oʻqilayotgan til belgi va rang bilan ajratilgan.
+
 ## [0.13.1] - 2026-12-18
 
 ### Qoʻshildi

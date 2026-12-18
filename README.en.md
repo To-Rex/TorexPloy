@@ -5,14 +5,19 @@
 <p align="center"><b>A PaaS that runs on your own server.</b><br>Connect a GitHub repository; TorexPloy builds it, deploys it with zero downtime and gives it a domain with HTTPS.</p>
 
 <p align="center">
+  <b>🌐 Til · Language · Язык</b><br>
+  <a href="README.md"><img src="https://img.shields.io/badge/O%CA%BBzbekcha-0969da?style=for-the-badge" alt="Oʻzbekcha"></a>
+  <a href="README.en.md"><img src="https://img.shields.io/badge/%E2%9C%93_English-1a7f37?style=for-the-badge" alt="✓ English"></a>
+  <a href="README.ru.md"><img src="https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-0969da?style=for-the-badge" alt="Русский"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml"><img src="https://github.com/To-Rex/TorexPloy/actions/workflows/image.yml/badge.svg" alt="image"></a>
   <a href="https://github.com/To-Rex/TorexPloy/releases"><img src="https://img.shields.io/github/package-json/v/To-Rex/TorexPloy?label=version&color=0a7d4f" alt="version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
   <a href="https://github.com/sponsors/To-Rex"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa.svg" alt="Sponsor"></a>
 </p>
-
-<p align="center"><a href="README.md">Oʻzbekcha</a> · <b>English</b> · <a href="README.ru.md">Русский</a></p>
 
 <p align="center">
   <picture>
