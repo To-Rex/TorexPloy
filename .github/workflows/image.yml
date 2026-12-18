@@ -50,7 +50,7 @@ jobs:
         id: now
         run: echo "at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
