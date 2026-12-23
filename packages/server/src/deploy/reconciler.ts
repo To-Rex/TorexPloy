@@ -15,11 +15,16 @@ import { emit, type Context } from '../context.ts';
 import type { ContainerSummary, DockerClient } from '../docker/client.ts';
 import { LABEL_APP, LABEL_DEPLOYMENT, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE } from '../docker/naming.ts';
 import { errorMessage } from '../lib/errors.ts';
+import { eachLimit } from '../lib/pool.ts';
 import type { ApplicationRecord } from '../store/index.ts';
+
+/** Servers reconciled at once: each one's containers are inspected one by one, and a slow server must not delay the rest. */
+const SERVER_CONCURRENCY = 8;
 
 export class Reconciler {
   private readonly ctx: Context;
-  private readonly restartCounts = new Map<string, number>();
+  /** The restart count every container had at the last pass, per server. */
+  private readonly restartCounts = new Map<string, Map<string, number>>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly watchers = new Map<string, AbortController>();
   private readonly pending = new Map<string, NodeJS.Timeout>();
@@ -29,12 +34,13 @@ export class Reconciler {
   }
 
   async reconcileAll(): Promise<void> {
-    for (const server of this.ctx.stores.servers.listAll()) {
-      if (server.status !== 'ready') continue;
-      await this.reconcileServer(server.id).catch((error) =>
+    const ready = this.ctx.stores.servers.listAll().filter((server) => server.status === 'ready');
+    for (const id of this.restartCounts.keys()) if (!ready.some((server) => server.id === id)) this.restartCounts.delete(id);
+    await eachLimit(ready, SERVER_CONCURRENCY, (server) =>
+      this.reconcileServer(server.id).catch((error) =>
         this.ctx.logger.warn('Reconcile failed', { serverId: server.id, error: errorMessage(error) }),
-      );
-    }
+      ),
+    );
   }
 
   reconcileServer(serverId: string): Promise<void> {
@@ -59,6 +65,8 @@ export class Reconciler {
     const docker = await this.ctx.connections.docker(serverId);
     const containers = await docker.listContainers({ label: [`${LABEL_MANAGED}=true`] });
     const byName = new Map(containers.map((container) => [container.Names[0]?.replace(/^\//, '') ?? '', container]));
+    const restartCounts = this.restartCounts.get(serverId) ?? new Map<string, number>();
+    this.restartCounts.set(serverId, restartCounts);
 
     // ------------------------------------------------------- applications
     const apps = stores.applications.listForServer(serverId);
@@ -80,8 +88,8 @@ export class Reconciler {
         for (const container of stack) {
           const inspect = await docker.inspectContainer(container.Id);
           if (inspect === null) continue;
-          const previous = this.restartCounts.get(container.Id);
-          this.restartCounts.set(container.Id, inspect.RestartCount);
+          const previous = restartCounts.get(container.Id);
+          restartCounts.set(container.Id, inspect.RestartCount);
           const failedExit = !inspect.State.Running && inspect.State.ExitCode !== 0;
           if (inspect.State.Restarting || (previous !== undefined && inspect.RestartCount > previous) || failedExit) crashing = true;
         }
@@ -120,8 +128,8 @@ export class Reconciler {
         }
         const inspect = await docker.inspectContainer(container.Id);
         if (inspect === null) continue;
-        const previous = this.restartCounts.get(container.Id);
-        this.restartCounts.set(container.Id, inspect.RestartCount);
+        const previous = restartCounts.get(container.Id);
+        restartCounts.set(container.Id, inspect.RestartCount);
         if (inspect.State.Restarting || (previous !== undefined && inspect.RestartCount > previous) || !inspect.State.Running) crashing = true;
       }
       this.setAppStatus(app, crashing ? 'crashed' : 'running');
@@ -156,7 +164,7 @@ export class Reconciler {
       const finishedCron = role === 'cron' && container.State === 'exited' && Date.now() / 1000 - container.Created > 3_600;
       if (orphanApp || orphanService || finishedCron) await docker.removeContainer(container.Id, { force: true }).catch(() => undefined);
     }
-    for (const id of this.restartCounts.keys()) if (!containers.some((container) => container.Id === id)) this.restartCounts.delete(id);
+    for (const id of restartCounts.keys()) if (!containers.some((container) => container.Id === id)) restartCounts.delete(id);
 
     await this.ctx.proxy.requestSync(serverId).catch((error) => this.ctx.logger.warn('Proxy sync failed', { serverId, error: errorMessage(error) }));
   }

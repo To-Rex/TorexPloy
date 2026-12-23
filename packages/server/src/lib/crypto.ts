@@ -199,6 +199,40 @@ export function sha256(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+// ---------------------------------------------------------------------------
+// Recovery codes
+// ---------------------------------------------------------------------------
+
+/** A recovery code as typed (`ABCD-1234`, `abcd1234`), reduced to one digest. */
+function recoveryDigest(code: string): string {
+  return sha256(code.toLowerCase().replace(/[^a-z0-9]/g, ''));
+}
+
+/** An entry stored before the slow hash was added: the bare digest. */
+export function isBareRecoveryHash(entry: string): boolean {
+  return /^[0-9a-f]{64}$/.test(entry);
+}
+
+/**
+ * The slow hash over a bare digest: what is stored. A code has 41 bits, so its bare SHA-256 would let whoever
+ * reads the database (a leaked backup) try every code of every account in minutes. Hashing the digest and not
+ * the code lets entries from before be sealed without knowing their codes.
+ */
+export function sealRecoveryHash(bare: string): Promise<string> {
+  return hashPassword(bare);
+}
+
+export function sealRecoveryCode(code: string): Promise<string> {
+  return sealRecoveryHash(recoveryDigest(code));
+}
+
+/** The stored entry that the typed code matches, if any. */
+export async function matchRecoveryCode(stored: readonly string[], code: string): Promise<string | undefined> {
+  const digest = recoveryDigest(code);
+  const matches = await Promise.all(stored.map((entry) => (isBareRecoveryHash(entry) ? constantTimeEqual(entry, digest) : verifyPassword(digest, entry))));
+  return stored[matches.indexOf(true)];
+}
+
 export function hmac(secret: string | Buffer, payload: string | Buffer): string {
   return createHmac('sha256', secret).update(payload).digest('hex');
 }

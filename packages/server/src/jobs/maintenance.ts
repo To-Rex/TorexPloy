@@ -7,6 +7,7 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Context } from '../context.ts';
 import { nextRunFor } from '../lib/cron.ts';
+import { isBareRecoveryHash, sealRecoveryHash } from '../lib/crypto.ts';
 import { errorMessage } from '../lib/errors.ts';
 
 const AUDIT_RETENTION_DAYS = 180;
@@ -18,6 +19,26 @@ export class Maintenance {
 
   constructor(ctx: Context) {
     this.ctx = ctx;
+  }
+
+  /**
+   * Recovery codes stored before 0.13.5 are bare SHA-256 digests. Once, in the background at start, each gets the
+   * slow hash on top; the codes themselves stay the same.
+   */
+  async sealRecoveryCodes(): Promise<number> {
+    const { users } = this.ctx.stores;
+    let sealed = 0;
+    for (const id of users.listWithRecoveryCodes()) {
+      const bare = (users.getById(id)?.recoveryCodes ?? []).filter(isBareRecoveryHash);
+      if (bare.length === 0) continue;
+      const replacement = new Map(await Promise.all(bare.map(async (entry) => [entry, await sealRecoveryHash(entry)] as const)));
+      // Read again: a code used while the hashes were computed must stay used.
+      const current = users.getById(id)?.recoveryCodes;
+      if (current === undefined) continue;
+      users.setRecoveryCodes(id, current.map((entry) => replacement.get(entry) ?? entry));
+      sealed += current.filter((entry) => replacement.has(entry)).length;
+    }
+    return sealed;
   }
 
   pruneAuth(): void {

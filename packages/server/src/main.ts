@@ -21,6 +21,7 @@ import { Scheduler } from './jobs/scheduler.ts';
 import { loadConfig } from './lib/config.ts';
 import { errorMessage } from './lib/errors.ts';
 import { createLogger } from './lib/logger.ts';
+import { eachLimit } from './lib/pool.ts';
 import { Secrets } from './lib/secrets.ts';
 import { MetricsCollector } from './metrics/collector.ts';
 import { Notifier } from './notifications/notifier.ts';
@@ -127,14 +128,21 @@ async function start(): Promise<void> {
   // Bring servers up in the background; the API is usable immediately.
   void (async () => {
     if (stores.users.count() > 0) await ctx.servers.bootstrapLocal().catch(() => undefined);
-    for (const record of stores.servers.listAll()) {
-      if (record.kind === 'ssh' && record.hostKey !== null) await ctx.servers.verify(record.id).catch(() => undefined);
-    }
+    // Side by side: one server that is down costs its whole connection timeout, and the rest must not wait for it.
+    const remote = stores.servers.listAll().filter((record) => record.kind === 'ssh' && record.hostKey !== null);
+    await eachLimit(remote, 8, (record) => ctx.servers.verify(record.id).then(
+      () => undefined,
+      () => undefined,
+    ));
     for (const record of stores.servers.listAll()) {
       if (stores.servers.get(record.id)?.status === 'ready') ctx.reconciler.watch(record.id);
     }
     await ctx.reconciler.reconcileAll();
   })().catch((error) => logger.warn('Startup reconciliation failed', { error: errorMessage(error) }));
+  void ctx.maintenance
+    .sealRecoveryCodes()
+    .then((sealed) => sealed > 0 && logger.info('Recovery codes stored before now have the slow hash', { codes: sealed }))
+    .catch((error) => logger.warn('Sealing recovery codes failed', { error: errorMessage(error) }));
 
   const scheduler = schedule(ctx);
   ctx.updates.start();

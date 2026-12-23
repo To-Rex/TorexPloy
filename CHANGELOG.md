@@ -4,6 +4,17 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.5] - 2026-12-23
+
+### Tuzatildi
+- **Xavfsizlik.** Ikki bosqichli kirishning tiklash kodlari endi parollar kabi sekin va tuzli hash (scrypt) ostida saqlanadi. Avval ular oddiy SHA-256 koʻrinishida turardi: maʼlumotlar bazasi nusxasi qoʻlga tushsa, barcha kodlarni bir necha daqiqada topish mumkin edi. Mavjud kodlaringiz oʻzgarmaydi: panel ishga tushganda ularni oʻzi qayta oʻraydi. Bitta kodni bir vaqtda ikki marta ishlatib boʻlmaydi.
+- TorexAi va MCP: faqat oʻqiydigan buyruq ichida “xavfli” soʻz uchragani uchun endi tasdiq soʻralmaydi. `cat /etc/passwd`, `grep reboot /var/log/syslog`, `cat /etc/ssh/sshd_config` kabi buyruqlar darhol ishlaydi. Oʻchiradigan, toʻxtatadigan yoki tizim fayllariga yozadigan buyruqlar avvalgidek har doim tasdiq soʻraydi.
+- Ikki yoki undan ortiq server ulangan panelda qayta-qayta ishdan chiqayotgan (crash loop) ilova “ishlayapti” deb koʻrinishi mumkin edi: qayta ishga tushishlar soni serverlar orasida aralashib ketardi.
+
+### Oʻzgardi
+- Serverlardagi holatni maʼlumotlar bazasi bilan solishtirish (reconcile) bir vaqtda 8 tagacha serverda bajariladi. 50 serverli sinovda bir aylanish 28 soniyadan 4 soniyaga tushdi; avval 30 konteynerli 50 serverda u bir daqiqalik oraliqqa sigʻmasdi.
+- Panel ishga tushganda SSH serverlar ketma-ket emas, bir vaqtda tekshiriladi: oʻchiq server qolganlarini kutdirmaydi.
+
 ## [0.13.4] - 2026-12-23
 
 ### Tuzatildi

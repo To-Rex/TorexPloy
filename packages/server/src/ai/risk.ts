@@ -69,6 +69,8 @@ const SUBCOMMANDS: Record<string, RegExp> = {
  * Short flags are looked for anywhere in a cluster: `sort -ro` writes as `sort -o` does.
  */
 const REFUSED_FLAGS: Record<string, RegExp> = {
+  // `-s` names the lookup module to load.
+  getent: /\s(-[a-zA-Z]*s|--service)/,
   find: /\s-(delete|exec\w*|ok\w*|fprint\w*|fls)\b/,
   tail: /\s(-[a-zA-Z0-9]*[fF]|--follow)/,
   journalctl: /\s(-[a-zA-Z0-9]*f|--follow|--vacuum|--rotate|--flush|--sync|--setup-keys|--relinquish|--smart-relinquish|--update-catalog|--cursor-file)/,
@@ -366,12 +368,13 @@ function segmentIsSafe(segment: string): boolean {
 export function classifyCommand(command: string): AiRisk {
   const text = command.trim();
   if (text.length === 0) return 'safe';
+  // A command proven to only read destroys nothing, whatever it mentions: `cat /etc/passwd`, `grep reboot /var/log/syslog`.
+  // The danger list is a list of words, so it is asked only about commands that can do something.
+  const segments = splitCommand(text);
+  if (segments !== null && segments.length > 0 && segments.every(segmentIsSafe)) return 'safe';
   // Quotes, backslashes and $IFS do not change what runs, so they must not hide it either (`"rm" -rf`, `r\m`).
   const flat = text.replace(/\$\{?IFS\}?/g, ' ').replace(/['"\\]/g, '');
-  if (DANGER.some((pattern) => pattern.test(text) || pattern.test(flat))) return 'danger';
-  const segments = splitCommand(text);
-  if (segments === null || segments.length === 0) return 'change';
-  return segments.every(segmentIsSafe) ? 'safe' : 'change';
+  return DANGER.some((pattern) => pattern.test(text) || pattern.test(flat)) ? 'danger' : 'change';
 }
 
 /** Files on a host whose change can lock people out or break the system: writing them is always asked about. */

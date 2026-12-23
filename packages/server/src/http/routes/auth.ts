@@ -7,7 +7,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { acceptInvitationSchema, loginSchema, setupSchema, stepUpGithubSchema, twoFactorLoginSchema, type BootstrapDto, type InvitationPreviewDto, type StepUpPurpose, type StepUpStartDto } from '@ploy/shared';
 import { availableBuilders } from '../../build/tools.ts';
 import type { Context } from '../../context.ts';
-import { constantTimeEqual, dummyPasswordDigest, generateToken, hashPassword, passwordNeedsRehash, sha256, verifyPassword, verifyTotp } from '../../lib/crypto.ts';
+import { constantTimeEqual, dummyPasswordDigest, generateToken, hashPassword, matchRecoveryCode, passwordNeedsRehash, sha256, verifyPassword, verifyTotp } from '../../lib/crypto.ts';
 import { AppError } from '../../lib/errors.ts';
 import { audit, body, clearSessionCookie, isHttps, limit, RateLimiter, requireAuth, setSessionCookie, type Ctx, type Env } from '../core.ts';
 import { teamDto, userDto } from '../dto.ts';
@@ -42,11 +42,6 @@ export function bootstrapDto(ctx: Context, c: Ctx): BootstrapDto {
       passkeys: passkeyScope(ctx, c).available,
     },
   };
-}
-
-/** Normalize a recovery code as typed (`ABCD-1234`, `abcd1234`) before hashing. */
-function recoveryHash(code: string): string {
-  return sha256(code.toLowerCase().replace(/[^a-z0-9]/g, ''));
 }
 
 export function registerAuthRoutes(app: Hono<Env>, ctx: Context): void {
@@ -135,9 +130,11 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: Context): void {
         ok = true;
       }
     } else {
-      const hash = recoveryHash(code);
-      if (user.recoveryCodes.includes(hash)) {
-        stores.users.setRecoveryCodes(user.id, user.recoveryCodes.filter((candidate) => candidate !== hash));
+      const entry = await matchRecoveryCode(user.recoveryCodes, code);
+      // Matching took time: the code counts only if it is still there, so two requests cannot both spend it.
+      const left = entry === undefined ? [] : (stores.users.getById(user.id)?.recoveryCodes ?? []);
+      if (entry !== undefined && left.includes(entry)) {
+        stores.users.setRecoveryCodes(user.id, left.filter((candidate) => candidate !== entry));
         ok = true;
         stores.audit.record({ teamId: user.currentTeamId, userId: user.id, action: 'auth.recovery_code_used', targetType: 'user', targetId: user.id, ip: c.get('ip') });
       }
@@ -362,4 +359,3 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: Context): void {
   });
 }
 
-export { recoveryHash };

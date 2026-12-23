@@ -20,7 +20,7 @@ import {
   type StepUpDto,
 } from '@ploy/shared';
 import type { Context } from '../../context.ts';
-import { generateTotpSecret, hashPassword, sha256, totpUri, verifyTotp } from '../../lib/crypto.ts';
+import { generateTotpSecret, hashPassword, sealRecoveryCode, totpUri, verifyTotp } from '../../lib/crypto.ts';
 import { AppError, forbidden, notFound } from '../../lib/errors.ts';
 import { randomId } from '../../lib/ids.ts';
 import { audit, body, limit, query, RateLimiter, requestOrigin, requireAuth, requireTeam, type Env } from '../core.ts';
@@ -29,12 +29,12 @@ import { confirmOwner } from '../stepup.ts';
 import { passkeyScope } from './passkeys.ts';
 import { publicBaseUrl } from '../../github/app.ts';
 
-function recoveryCodes(): { plain: string[]; hashes: string[] } {
+async function recoveryCodes(): Promise<{ plain: string[]; sealed: string[] }> {
   const plain = Array.from({ length: 10 }, () => {
     const raw = randomId(8);
     return `${raw.slice(0, 4)}-${raw.slice(4)}`;
   });
-  return { plain, hashes: plain.map((code) => sha256(code.replace(/-/g, ''))) };
+  return { plain, sealed: await Promise.all(plain.map(sealRecoveryCode)) };
 }
 
 export function registerAccountRoutes(app: Hono<Env>, ctx: Context): void {
@@ -115,8 +115,10 @@ export function registerAccountRoutes(app: Hono<Env>, ctx: Context): void {
     if (user.totpSecret === null || user.totpEnabled) throw new AppError('bad_request', 'Start two-factor setup first');
     const counter = verifyTotp(ctx.secrets.open(user.totpSecret, 'totp'), input.code.replace(/\s/g, ''), null);
     if (counter === null) throw new AppError('invalid_two_factor_code', 'The code is incorrect');
-    const codes = recoveryCodes();
-    stores.users.enableTotp(user.id, counter, codes.hashes);
+    const codes = await recoveryCodes();
+    // Sealing the codes took time: a second request with the same code must not replace the ones just handed out.
+    if (stores.users.getById(user.id)?.totpEnabled !== false) throw new AppError('conflict', 'Two-factor authentication is already enabled');
+    stores.users.enableTotp(user.id, counter, codes.sealed);
     audit(ctx, c, 'user.2fa_enabled', { type: 'user', id: user.id });
     return c.json({ recoveryCodes: codes.plain });
   });
@@ -145,8 +147,8 @@ export function registerAccountRoutes(app: Hono<Env>, ctx: Context): void {
     const counter = verifyTotp(ctx.secrets.open(user.totpSecret, 'totp'), input.code.replace(/\s/g, ''), user.totpLastCounter);
     if (counter === null) throw new AppError('invalid_two_factor_code', 'The code is incorrect');
     stores.users.setTotpCounter(user.id, counter);
-    const codes = recoveryCodes();
-    stores.users.setRecoveryCodes(user.id, codes.hashes);
+    const codes = await recoveryCodes();
+    stores.users.setRecoveryCodes(user.id, codes.sealed);
     audit(ctx, c, 'user.recovery_codes_regenerated', { type: 'user', id: user.id });
     return c.json({ recoveryCodes: codes.plain });
   });

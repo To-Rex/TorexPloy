@@ -144,6 +144,11 @@ export class UserStore {
     this.db.run('UPDATE users SET totp_last_counter = ? WHERE id = ?', counter, id);
   }
 
+  /** Accounts that have recovery codes at all (ids only). */
+  listWithRecoveryCodes(): string[] {
+    return this.db.all("SELECT id FROM users WHERE recovery_codes != '[]'").map((row) => str(row.id));
+  }
+
   setRecoveryCodes(id: string, hashes: string[]): void {
     this.db.run('UPDATE users SET recovery_codes = ? WHERE id = ?', JSON.stringify(hashes), id);
   }

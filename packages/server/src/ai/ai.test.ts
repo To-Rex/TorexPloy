@@ -346,6 +346,58 @@ xxd -l 64 /bin/ls
   for (const command of reads) assert.equal(classifyCommand(command), 'safe', command);
 });
 
+test('a command that only reads is never called dangerous for a word it mentions; one that can act still is', () => {
+  // Every one of these was asked about before, because of a single word in it.
+  const reads = String.raw`
+cat /etc/passwd
+wc -l /etc/passwd
+awk -F: '{print $1}' /etc/passwd
+getent passwd root
+cat /etc/ssh/sshd_config
+grep -i PermitRootLogin /etc/ssh/sshd_config
+wc -l ~/.ssh/authorized_keys
+journalctl --no-pager -n 50 | grep -i reboot
+last reboot
+systemctl status reboot.target
+grep -ri "delete from" /var/log/app.log
+docker logs --tail 200 api 2>&1 | grep -i "drop table"
+ps aux | grep pkill
+echo "rm -rf is dangerous"
+grep -n "rm -rf" /root/.bash_history
+which shutdown
+docker logs --tail 50 ploy-control
+docker inspect ploy-proxy
+find /etc -name "passwd*"
+`.trim().split('\n');
+  for (const command of reads) assert.equal(classifyCommand(command), 'safe', command);
+
+  // The same words where something can act on them: next to a command that is not a reader, or handed to one.
+  const acts = String.raw`
+passwd root
+/usr/bin/passwd root
+sudo passwd -d root
+sh -c "passwd -d root"
+cat /etc/passwd; rm -rf /
+cat /etc/passwd | xargs rm -rf
+grep reboot /var/log/syslog && reboot
+echo "rm -rf /" | sh
+timeout 5 reboot
+env reboot
+echo x > /etc/passwd
+sed -i 's/x/y/' /etc/passwd
+cp /tmp/p /etc/passwd
+echo key >> ~/.ssh/authorized_keys
+sed -i 's/no/yes/' /etc/ssh/sshd_config
+docker restart ploy-control
+docker stop ploy-proxy
+psql -c "delete from users"
+find / -name "*.log" -delete
+`.trim().split('\n');
+  for (const command of acts) assert.equal(classifyCommand(command), 'danger', command);
+  // `-s` makes getent load the lookup module it names.
+  assert.notEqual(classifyCommand('getent -s files passwd'), 'safe');
+});
+
 test('secrets are replaced in what the model reads, and long answers are cut with a word about it', () => {
   const answer = {
     id: 'svc_1',

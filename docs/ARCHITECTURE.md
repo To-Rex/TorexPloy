@@ -662,7 +662,7 @@ Oʻnta til (`packages/shared/src/constants.ts`: `LOCALES`, `LOCALE_INFO` — oʻ
 | Sessiya | 32B token, DB'da faqat SHA-256; `httpOnly`, `SameSite=Lax`, HTTPS'da `Secure` |
 | CSRF | Mutatsiyalarda `Origin` tekshiruvi + `X-Ploy-Request` header (cross-site formdan yuborib bo'lmaydi) |
 | Brute-force | IP + email bo'yicha token bucket, audit log |
-| 2FA | TOTP (RFC 6238) + bir martalik recovery kodlar |
+| 2FA | TOTP (RFC 6238) + bir martalik recovery kodlar; kodlar DB'da scrypt ostida (har biriga alohida salt), ochiq yoki tez hash ko'rinishida saqlanmaydi |
 | Passkey | WebAuthn, tashqi kutubxonasiz (`lib/webauthn.ts`): origin, challenge, RP ID, foydalanuvchi tasdigʻi (UV) va imzo tekshiriladi; hisoblagich orqaga qaytsa (klon) kirish rad etiladi. Batafsil: 6.1 |
 | Egasini qayta tasdiqlash | Kirish yoʻlini oʻzgartiradigan amallar (yangi parol, passkey qoʻshish, 2FA'ni oʻchirish) parol soʻraydi. Parol oʻrniga hisobga bogʻlangan GitHub hisobi yoki passkey bilan tasdiqlash mumkin: faqat shu sessiyaga, 10 daqiqaga, faqat xotirada. Batafsil: 6.2 |
 | Sirlar | AES-256-GCM, HKDF bilan ajratilgan sub-key'lar, master key `data/secret.key` (0600) |
