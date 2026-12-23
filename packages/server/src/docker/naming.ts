@@ -18,6 +18,8 @@ export const PROXY_DATA_VOLUME = 'ploy-proxy-data';
 export const PROXY_CONFIG_VOLUME = 'ploy-proxy-config';
 
 export const LABEL_MANAGED = 'ploy.managed';
+/** The role of a container in which a backup is tried out; one that is hours old was left by a panel that stopped. */
+export const CHECK_ROLE = 'check';
 export const LABEL_ROLE = 'ploy.role';
 export const LABEL_APP = 'ploy.app';
 export const LABEL_DEPLOYMENT = 'ploy.deployment';

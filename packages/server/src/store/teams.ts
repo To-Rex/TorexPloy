@@ -345,6 +345,7 @@ export interface PlatformSettings {
   buildConcurrency: number;
   imageRetention: number;
   metricsRetentionDays: number;
+  panelBackupDestinationId: string | null;
   allowGithubSignup: boolean;
 }
 
@@ -356,6 +357,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   buildConcurrency: 2,
   imageRetention: 5,
   metricsRetentionDays: 7,
+  panelBackupDestinationId: null,
   allowGithubSignup: false,
 };
 

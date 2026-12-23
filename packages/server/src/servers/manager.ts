@@ -287,11 +287,14 @@ export class ServerManager {
             if (wasOffline && verified.status === 'ready') this.ctx.notifier.serverRecovered(verified);
           })
           .catch(() => undefined);
-      } else if (!alive && server.status === 'ready') {
+      } else if (!alive) {
+        if (this.verifying.has(server.id)) return; // it has just opened a connection of its own
+        // Whatever its state: the next attempt starts over a new connection, so a broken one cannot keep a server away.
         await this.ctx.connections.invalidate(server.id);
+        if (server.status !== 'ready') return;
         this.setStatus(server, 'offline', 'The server stopped responding', 'not_responding');
         this.ctx.notifier.serverOffline(server, null);
-      } else if (alive) {
+      } else {
         this.ctx.stores.servers.setStatus(server.id, 'ready', null);
       }
     });

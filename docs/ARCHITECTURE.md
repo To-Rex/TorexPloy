@@ -785,6 +785,20 @@ Cloudflare R2, Backblaze B2, MinIO, SeaweedFS). Yuklash muvaffaqiyatsiz bo'lsa, 
 yoziladi va bildirishnoma yuboriladi. Saqlash muddati tugagan nusxalar ikkala joydan o'chiriladi. Server nusxasi
 yo'qolgan bo'lsa, yuklab olish va tiklash S3'dan ishlaydi.
 
+Tiklash tekshiruvi (`ServiceManager.checkBackup`): jadval boʻyicha olingan nusxa haftada bir marta oʻsha image’dan
+yaratilgan vaqtinchalik konteynerga (`NetworkMode: none`, oʻz anonim diski, bitta yadro, past ustuvorlik) tiklanadi va
+undan qayta dump olinadi: ayrim engine’lar faylning yarmini oʻqib ham “muvaffaqiyatli” deydi, shuning uchun hajm
+solishtiriladi. Tekshiruvlar navbat bilan ishlaydi; keyingi muddat `services.backup_check_due` da (muvaffaqiyatdan keyin
+7 kun, xatodan keyin 1 kun).
+
+Panelning oʻz nusxasi (`jobs/panel-backup.ts`, har kecha 03:00, instance soat mintaqasida): bazadan `VACUUM INTO`
+alohida worker thread’da olinadi, shuning uchun panel soʻrovlarga javob berishdan toʻxtamaydi. Metrikalar tashlab
+yuboriladi, qolgani `secret.key` bilan shifrlangan `.torexploy` arxiviga (5.16) yoziladi: serverda 7 ta, tanlangan S3
+manzilida 30 ta. S3 dagi papka nomi kalitning qisqa hash’i, shuning uchun bitta bucket’dan bir necha panel foydalana
+oladi. `cli.ts restore` faylni yonidagi `restore/` papkasiga ochadi va tekshiradi, almashtirish esa keyingi ishga
+tushishda, baza ochilmasdan oldin bajariladi (`applyRestore`): baza eng oxirida koʻchadi, yarmida uzilgan tiklash
+keyingi safar davom etadi. Oldingi baza va kalit `before-restore-…` papkasida saqlanadi.
+
 ### 7.3 Xato sabablari va lokalizatsiya
 
 Server, deploy va servis xatolari ikki shaklda saqlanadi: barqaror **sabab kodi** (`status_reason`, `error_code`;
@@ -860,6 +874,11 @@ diagnostika esa yoʻqolmaydi.
 
 ## 8.1 Test strategiyasi
 
+Birlik testlari Docker va SSH oʻrnida oʻrinbosarlardan foydalanadi. Haqiqiy narsalarni `scripts/live/live.ts` sinaydi:
+`.github/workflows/live.yml` toza mashinaga panelni `deploy/install.sh` bilan oʻrnatadi, har biri oʻz Docker’iga ega
+uchta “server” ni SSH paroli orqali ulaydi, deploy, terminal, katta arxiv, zaxira, uzilish va panelning boshqa mashinada
+tiklanishini oxirigacha bajaradi. U administrator yaratadi va maʼlumotni oʻchiradi: ishlab turgan panelda hech qachon ishga tushirilmaydi.
+
 - Unit: kripto (RFC 6238 vektorlari), cron, tar (tizim `tar` bilan tekshiriladi), stack aniqlash, env.
 - Protokol: Docker client unix socket'dagi server bilan (version negotiation, demux, xato semantikasi).
 - End-to-end pipeline: Engine API'ni simulyatsiya qiluvchi in-process daemon bilan. Haqiqiy HTTP client, proxy sync va
@@ -881,6 +900,24 @@ diagnostika esa yoʻqolmaydi.
   oʻchirilgan tekshiruv); Engine API dublikati bilan konteyner almashtirish (portlar, volume'lar, restart policy va
   tarmoqlar saqlanadi, image merosi tashlanadi, health boʻlmasa yoki chiqib ketsa rollback) va updater konteyneri;
   HTTP orqali rollar, `manual` 422, band 409, `up_to_date` 400, bootstrap bayrogʻi faqat adminlarga.
+
+### Yuklama oʻlchovi
+
+`node scripts/load.ts [server] [ilova/server] [soniya]`: panelning oʻz sikllari (tekshirish, metrika, reconcile)
+haqiqiy sur’atidan 5 barobar tez aylanadi, bir vaqtda 10 kishi HTTP orqali sahifa ochadi. Serverlar oʻrnida 60 ms da
+javob beradigan oʻrinbosarlar turadi, har ellikinchisi umuman javob bermaydi. Natija (Apple M2, 8 yadro, Node 22,
+2026-12-24, 45 s):
+
+| | 100 server, 1000 ilova | 200 server, 2000 ilova |
+|---|---|---|
+| Metrika yigʻish (har 15 s) | 3,2 s | 6,1 s |
+| Serverlarni tekshirish (har 30 s) | 5,0 s | 5,0 s |
+| Reconcile (har 60 s) | 8,7 s | 16,8 s |
+| Sahifa soʻrovi, 99% | 33 ms gacha | 29 ms gacha |
+| Panelning eng uzun toʻxtashi | 34 ms | 25 ms |
+| Panel xotirasi | 103–130 MB | 107–132 MB |
+
+Bu panelning oʻzini oʻlchaydi, haqiqiy Docker va SSH ni emas (uni `scripts/live` sinaydi, uchta server bilan).
 
 ## 9. Ijro rejasi
 

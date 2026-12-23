@@ -1399,6 +1399,15 @@ UPDATE notification_channels SET events = json_insert(events, '$[#]', 'server.re
    AND NOT EXISTS (SELECT 1 FROM json_each(events) WHERE value = 'server.resources');
 `,
   },
+  {
+    version: 23,
+    name: 'backup-checks',
+    sql: `
+-- When a database backup was proven by restoring it, and when the service's next one is to be.
+ALTER TABLE backups ADD COLUMN checked_at TEXT;
+ALTER TABLE services ADD COLUMN backup_check_due TEXT;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

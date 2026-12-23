@@ -859,6 +859,8 @@ export const platformSettingsSchema = z
     buildConcurrency: z.int().min(1).max(16),
     imageRetention: z.int().min(1).max(50),
     metricsRetentionDays: z.int().min(1).max(90),
+    /** S3 destination that receives a copy of the panel's own nightly backup; null keeps it on the server only. */
+    panelBackupDestinationId: z.string().min(1).max(64).nullable(),
     allowGithubSignup: z.boolean(),
   })
   .partial();

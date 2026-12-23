@@ -951,6 +951,8 @@ export interface BackupDto {
   remote: { destinationId: string; destinationName: string | null; key: string } | null;
   /** Whether the file is still on the server (false: only the S3 copy is left). */
   onServer: boolean;
+  /** When it was restored into a throwaway container and came back whole; null when it was not tried. */
+  checkedAt: string | null;
   startedAt: string;
   finishedAt: string | null;
 }
@@ -1065,6 +1067,9 @@ export interface PlatformSettingsDto {
   buildConcurrency: number;
   imageRetention: number;
   metricsRetentionDays: number;
+  panelBackupDestinationId: string | null;
+  /** The panel's own nightly backup: when the last good one was made, what went wrong since, and whether it is in S3. */
+  panelBackup: { at: string | null; error: string | null; remote: boolean };
   allowGithubSignup: boolean;
   publicUrl: string | null;
   publicIp: string | null;

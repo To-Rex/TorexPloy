@@ -4,6 +4,19 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.15.0] - 2026-12-23
+
+### Qoʻshildi
+- **Panelning oʻz zaxira nusxasi.** Panel har kecha oʻz bazasining (serverlar, loyihalar, domenlar, oʻzgaruvchilar, foydalanuvchilar) shifrlangan nusxasini oladi: serverda oxirgi 7 tasi, S3 manzili tanlangan boʻlsa u yerda ham oxirgi 30 tasi saqlanadi. Server butunlay yoʻqolsa, yangi serverda ikki buyruq bilan hammasi qaytadi, boshqa serverlardagi ilovalar esa umuman toʻxtamaydi. Sozlamalar → Veb-server boʻlimida S3 manzilini tanlang va `/var/lib/torexploy/secret.key` faylini alohida joyda saqlang: nusxa usiz ochilmaydi. Tartib: [docs/INSTALLATION.md](docs/INSTALLATION.md).
+- **Zaxira haqiqatan tiklanadimi, panel oʻzi tekshiradi.** PostgreSQL, MySQL, MariaDB va MongoDB’ning jadval boʻyicha olingan nusxasi haftada bir marta vaqtinchalik, tarmoqqa ulanmagan konteynerda tiklab koʻriladi. Muvaffaqiyatli boʻlsa, nusxa yonida “Tiklanishi tekshirilgan” belgisi chiqadi, aks holda bildirishnoma keladi. Ishlab turgan bazaga tegilmaydi; serverda boʻsh xotira yoki disk kam boʻlsa, tekshiruv oʻtkazib yuboriladi.
+- **Haqiqiy serverlarda avtomatik sinov.** Har oʻzgarishda va har hafta GitHub’da toza mashinaga panel oʻrnatiladi va u haqiqiy Docker hamda SSH orqali ulangan uchta server bilan sinaladi: deploy, terminal, 300 MB yuklash, bazani zaxiradan tiklash, serverning uzilib qaytishi, panelning yoʻqolib boshqa mashinada tiklanishi (`scripts/live`).
+- **Image har kecha zaifliklarga tekshiriladi** (`.github/workflows/scan.yml`): topilganlari GitHub’ning Security boʻlimida koʻrinadi.
+- Yuklama sinovi (`scripts/load.ts`): 200 server va 2000 ilovada panel sahifalari 99% hollarda 29 ms ichida ochildi. Raqamlar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Tuzatildi
+- **Uzilgan server qaytmay qolardi.** SSH orqali ulangan server aloqadan uzilib qaytganda, u panel qayta ishga tushirilmaguncha “offline” boʻlib qolishi va jurnalda “Host key mismatch” chiqishi mumkin edi: bitta serverga ochilgan ulanishlar bitta papkani boʻlishar, biri yopilganda ikkinchisining kalitini oʻchirib yuborardi. Shu sababli “Tekshirish” tugmasi ham davom etayotgan deploy’ni uzib qoʻyishi mumkin edi. Endi har ulanishning oʻz papkasi bor.
+- Zaxira va rejalashtirilgan vazifa jadvali yonidagi izohda “UTC” deb yozilgan edi, aslida jadval sozlamalardagi vaqt mintaqasida ishlaydi. Endi oʻsha mintaqa koʻrsatiladi.
+
 ## [0.14.0] - 2026-12-23
 
 ### Qoʻshildi

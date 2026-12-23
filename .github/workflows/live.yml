@@ -1,0 +1,44 @@
+# The panel against real things (scripts/live/live.ts): installed by deploy/install.sh on a clean machine, it deploys
+# to its own Docker and to three "servers" with daemons of their own over SSH, opens terminals, receives a large
+# archive, restores a database backup, loses a server and restarts. The unit tests use stand-ins for all of these.
+name: live
+
+on:
+  push:
+    branches: [main, 'live/**']
+  schedule:
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The hosted machine may have a web server of its own on the ports the panel's proxy needs.
+      - name: Free ports 80 and 443
+        run: |
+          sudo ss -ltnp 'sport = :80 or sport = :443'
+          sudo systemctl stop nginx apache2 2>/dev/null || true
+          sudo fuser -k 80/tcp 443/tcp || true
+          sleep 1; sudo ss -ltnp 'sport = :80 or sport = :443'
+      - name: Install the panel
+        run: sudo sh deploy/install.sh
+      - name: Live test
+        run: node scripts/live/live.ts
+      - name: What the panel logged
+        if: failure()
+        run: docker ps -a; docker logs --tail 300 ploy-control

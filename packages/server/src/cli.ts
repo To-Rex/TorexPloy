@@ -7,10 +7,14 @@
  *   disable-2fa <email>      turn off two-factor authentication
  *   make-admin <email>       grant instance administration
  *   backup <file>            write a consistent copy of the database (safe while running)
+ *   panel-backup             make the panel's own encrypted backup now, as it is made every night
+ *   restore <file> <key>     put such a backup in place at the next start; <key> is the old panel's secret.key file, or its text
  *   info                     show version, data directory and counts
  */
 import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { openDatabase } from './db/database.ts';
+import { stageRestore, writePanelBackup } from './jobs/panel-backup.ts';
 import { loadConfig } from './lib/config.ts';
 import { hashPassword } from './lib/crypto.ts';
 import { Secrets } from './lib/secrets.ts';
@@ -59,6 +63,18 @@ async function main(): Promise<void> {
       console.log(`Database copied to ${argument}. Also keep ${config.dataDir}/secret.key: without it, stored secrets cannot be decrypted.`);
       break;
     }
+    case 'panel-backup':
+      console.log(await writePanelBackup(config));
+      break;
+    case 'restore': {
+      const given = process.argv[4]?.trim() ?? config.secretKey;
+      const key = existsSync(given) ? readFileSync(given, 'utf8').trim() : given;
+      if (argument === undefined) throw new Error('Usage: restore <file> [secret.key of the panel the backup is from]');
+      if (process.env.PLOY_SECRET_KEY !== undefined && process.env.PLOY_SECRET_KEY !== key) throw new Error('This panel takes its key from PLOY_SECRET_KEY: start it with the old key there, then restore');
+      const { createdAt, version } = await stageRestore(argument, key, config.dataDir);
+      console.log(`The backup of ${createdAt} (version ${version}) is unpacked. Restart the panel to put it in place: docker restart ploy-control`);
+      break;
+    }
     case 'info':
       console.log(
         JSON.stringify(
@@ -75,7 +91,7 @@ async function main(): Promise<void> {
       );
       break;
     default:
-      console.log('Usage: cli.ts <reset-password|disable-2fa|make-admin> <email> | backup <file> | info');
+      console.log('Usage: cli.ts <reset-password|disable-2fa|make-admin> <email> | backup <file> | panel-backup | restore <file> <key> | info');
       process.exitCode = command === undefined ? 0 : 1;
   }
   db.close();

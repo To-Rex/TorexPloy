@@ -821,6 +821,8 @@ export interface BackupRecord {
   finishedAt: string | null;
   remoteDestinationId: string | null;
   remoteKey: string | null;
+  /** When this backup was restored into a throwaway container and came back whole. */
+  checkedAt: string | null;
 }
 
 function mapBackup(row: Row): BackupRecord {
@@ -836,6 +838,7 @@ function mapBackup(row: Row): BackupRecord {
     finishedAt: strOrNull(row.finished_at),
     remoteDestinationId: strOrNull(row.remote_destination_id),
     remoteKey: strOrNull(row.remote_key),
+    checkedAt: strOrNull(row.checked_at),
   };
 }
 
@@ -898,7 +901,20 @@ export class BackupStore {
     this.db.run('UPDATE backups SET remote_destination_id = ?, remote_key = ? WHERE id = ?', destinationId, key, id);
   }
 
-  /** A backup that succeeded on the server but carries a problem worth showing (a failed upload). */
+  /** Whether a backup of the service is to be tried out now. Kept with the service: its backups come and go. */
+  isCheckDue(serviceId: string): boolean {
+    return this.db.get('SELECT 1 FROM services WHERE id = ? AND (backup_check_due IS NULL OR backup_check_due <= ?)', serviceId, nowIso()) !== undefined;
+  }
+
+  setCheckDue(serviceId: string, atMs: number): void {
+    this.db.run('UPDATE services SET backup_check_due = ? WHERE id = ?', new Date(atMs).toISOString(), serviceId);
+  }
+
+  setChecked(id: string): void {
+    this.db.run('UPDATE backups SET checked_at = ? WHERE id = ?', nowIso(), id);
+  }
+
+  /** A backup that succeeded on the server but carries a problem worth showing (a failed upload, a failed restore check). */
   setWarning(id: string, message: string): void {
     this.db.run('UPDATE backups SET error_message = ? WHERE id = ?', message.slice(0, 2_000), id);
   }

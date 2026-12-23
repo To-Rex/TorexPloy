@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ArchiveRestore, Cloud, Download, Ellipsis, Plus, Trash2 } from 'lucide-react';
+import { ArchiveRestore, Cloud, Download, Ellipsis, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { updateServiceSchema } from '@ploy/shared';
 import { useConfirm } from '../../components/Dialog.tsx';
 import { Card, SaveFooter } from '../../components/Frame.tsx';
@@ -18,7 +18,7 @@ import { useServiceContext } from './ServiceLayout.tsx';
 
 export function BackupsTab() {
   const service = useServiceContext();
-  const { m, formatBytes, formatDuration } = useI18n();
+  const { m, t, timezone, formatBytes, formatDuration } = useI18n();
   const confirm = useConfirm();
   const catalog = useCatalog();
   const backups = useServiceBackups(service.id);
@@ -98,6 +98,11 @@ export function BackupsTab() {
                       {backup.remote !== null && (
                         <Badge icon={<Cloud />}>{backup.onServer ? (backup.remote.destinationName ?? 'S3') : `${m.s3.onlyRemote}: ${backup.remote.destinationName ?? 'S3'}`}</Badge>
                       )}
+                      {backup.checkedAt !== null && (
+                        <span title={m.services.backupCheckedHint}>
+                          <Badge icon={<ShieldCheck />}>{m.services.backupChecked}</Badge>
+                        </span>
+                      )}
                       {backup.errorMessage !== null && (
                         <span style={{ color: backup.status === 'succeeded' ? 'var(--work-ink)' : 'var(--bad-ink)' }} className="truncate" title={backup.errorMessage}>
                           {backup.errorMessage}
@@ -137,7 +142,7 @@ export function BackupsTab() {
       </Card>
       <Card
         title={m.services.schedule}
-        description={m.services.scheduleHint}
+        description={t(m.services.scheduleHint, { zone: timezone })}
         footer={<SaveFooter dirty={policyDirty} saving={savePolicy.isPending} onSave={submitPolicy} onReset={resetPolicy} />}
       >
           <div className="form-grid">

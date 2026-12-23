@@ -142,6 +142,10 @@ export class Notifier {
     }));
   }
 
+  panelBackupFailed(teamId: string, error: string): void {
+    this.dispatch(teamId, 'backup.failed', 'panel-backup', (texts) => ({ title: fill(texts.backupFailed, { service: 'TorexPloy' }), lines: [], detail: error, path: '/settings/platform' }));
+  }
+
   serverOffline(server: ServerRecord, message: string | null): void {
     this.dispatch(server.teamId, 'server.offline', `offline:${server.id}`, (texts) => ({
       title: fill(texts.serverOffline, { server: server.name }),

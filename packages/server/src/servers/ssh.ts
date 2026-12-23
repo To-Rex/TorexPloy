@@ -20,7 +20,7 @@
  * - ControlMaster multiplexes every tunnel connection over one TCP session.
  */
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { runProcess, type ProcessResult } from '../lib/process.ts';
@@ -52,6 +52,12 @@ export function runtimeDir(): string {
   }
   chmodSync(base, 0o700);
   return base;
+}
+
+/** Sessions a previous process did not get to close: their directories hold server keys. Called once, before any is opened. */
+export function clearLeftSessions(): void {
+  const base = runtimeDir();
+  for (const name of readdirSync(base)) if (name.startsWith('ssh-')) rmSync(join(base, name), { recursive: true, force: true });
 }
 
 /** Name of the environment variable the askpass helper answers with. */
@@ -152,8 +158,9 @@ export class SshSession {
   constructor(target: SshTarget, logger: Logger) {
     this.target = target;
     this.logger = logger;
-    this.dir = join(runtimeDir(), `ssh-${target.serverId.slice(-10)}`);
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    // One directory per session, not per server: a check and a live connection overlap, and closing one must not take
+    // the key, the host key and the control socket away from the other.
+    this.dir = mkdtempSync(join(runtimeDir(), `ssh-${target.serverId.slice(-10)}-`));
     if (target.auth.kind === 'key') {
       const key = target.auth.privateKey;
       writeFileSync(this.keyPath, key.endsWith('\n') ? key : `${key}\n`, { mode: 0o600 });
@@ -175,6 +182,10 @@ export class SshSession {
 
   get controlPath(): string {
     return join(this.dir, 'cm');
+  }
+
+  get dockerSocketPath(): string {
+    return join(this.dir, 'd.sock');
   }
 
   /** Environment every ssh process of this session needs on top of the parent's. */
@@ -314,7 +325,7 @@ export class DockerTunnel {
 
   constructor(session: SshSession) {
     this.session = session;
-    this.socketPath = join(runtimeDir(), `docker-${session.target.serverId.slice(-10)}.sock`);
+    this.socketPath = session.dockerSocketPath;
   }
 
   get error(): string | null {

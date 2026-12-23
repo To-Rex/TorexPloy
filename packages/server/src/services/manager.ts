@@ -18,20 +18,26 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import type { CreateServiceInput } from '@ploy/shared';
 import { emit, type Context } from '../context.ts';
-import { idPart, LABEL_MANAGED, LABEL_PROJECT, LABEL_ROLE, LABEL_SERVICE, LABEL_TEAM, projectNetwork, serviceContainer, serviceVolume } from '../docker/naming.ts';
+import { CHECK_ROLE, idPart, LABEL_MANAGED, LABEL_PROJECT, LABEL_ROLE, LABEL_SERVICE, LABEL_TEAM, projectNetwork, serviceContainer, serviceVolume } from '../docker/naming.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { newId } from '../lib/ids.ts';
 import { S3Client } from '../lib/s3.ts';
 import { createTar, tarSingleFile, type TarEntry } from '../lib/tar.ts';
 import type { BackupRecord, ProjectRecord, ServiceRecord } from '../store/index.ts';
 import { APP_CAPABILITIES } from '../deploy/deployer.ts';
-import { catalogEntry, credentialFields } from './catalog.ts';
+import { catalogEntry, credentialFields, type ContainerTemplate } from './catalog.ts';
 
 const HEALTH_TIMEOUT_MS = 4 * 60_000;
+const DAY_MS = 24 * 3_600_000;
+/** How often a scheduled backup is proven by restoring it; one that did not restore is followed up the next day. */
+const CHECK_EVERY_MS = 7 * DAY_MS;
+const GIB = 1024 ** 3;
 
 export class ServiceManager {
   private readonly ctx: Context;
   private readonly busy = new Set<string>();
+  /** Restore checks run one after another: they come in a bunch, at the hour backups are scheduled for. */
+  private checks: Promise<void> = Promise.resolve();
 
   constructor(ctx: Context) {
     this.ctx = ctx;
@@ -97,6 +103,26 @@ export class ServiceManager {
     return service;
   }
 
+  /** What every container of an engine has in common: a service, and the throwaway one its backup is tried in. */
+  private containerBase(template: ContainerTemplate) {
+    return {
+      Image: template.image,
+      // The instance time zone first, so a template that sets its own TZ keeps it.
+      Env: Object.entries({ TZ: this.ctx.stores.settings.timezone(), ...template.env }).map(([key, value]) => `${key}=${value}`),
+      ...(template.entrypoint === undefined ? {} : { Entrypoint: template.entrypoint }),
+      ...(template.cmd === undefined ? {} : { Cmd: template.cmd }),
+      Healthcheck: { Test: ['CMD', ...template.healthcheck], Interval: 10e9, Timeout: 5e9, Retries: 5, StartPeriod: 30e9 },
+      HostConfig: {
+        PidsLimit: 4096,
+        CapDrop: ['ALL'],
+        CapAdd: APP_CAPABILITIES,
+        SecurityOpt: ['no-new-privileges:true'],
+        ShmSize: 256 * 1024 * 1024,
+        LogConfig: { Type: 'json-file', Config: { 'max-size': '20m', 'max-file': '3' } },
+      },
+    };
+  }
+
   /** (Re)create the service container from its record. Data lives on the volume and survives. */
   async provision(serviceId: string): Promise<void> {
     if (this.busy.has(serviceId)) return;
@@ -117,12 +143,9 @@ export class ServiceManager {
       await docker.removeContainer(service.containerName, { force: true });
 
       const portKey = `${service.internalPort}/tcp`;
+      const base = this.containerBase(template);
       const containerId = await docker.createContainer(service.containerName, {
-        Image: template.image,
-        // The instance time zone first, so a template that sets its own TZ keeps it.
-        Env: Object.entries({ TZ: stores.settings.timezone(), ...template.env }).map(([key, value]) => `${key}=${value}`),
-        ...(template.entrypoint === undefined ? {} : { Entrypoint: template.entrypoint }),
-        ...(template.cmd === undefined ? {} : { Cmd: template.cmd }),
+        ...base,
         Labels: {
           [LABEL_MANAGED]: 'true',
           [LABEL_ROLE]: 'service',
@@ -131,18 +154,12 @@ export class ServiceManager {
           [LABEL_TEAM]: service.teamId,
         },
         ExposedPorts: { [portKey]: {} },
-        Healthcheck: { Test: ['CMD', ...template.healthcheck], Interval: 10e9, Timeout: 5e9, Retries: 5, StartPeriod: 30e9 },
         StopTimeout: 60,
         HostConfig: {
+          ...base.HostConfig,
           RestartPolicy: { Name: 'unless-stopped' },
           ...(service.memoryLimitMb === null ? {} : { Memory: service.memoryLimitMb * 1024 * 1024 }),
           ...(service.cpuLimit === null ? {} : { NanoCpus: Math.round(service.cpuLimit * 1e9) }),
-          PidsLimit: 4096,
-          CapDrop: ['ALL'],
-          CapAdd: APP_CAPABILITIES,
-          SecurityOpt: ['no-new-privileges:true'],
-          ShmSize: 256 * 1024 * 1024,
-          LogConfig: { Type: 'json-file', Config: { 'max-size': '20m', 'max-file': '3' } },
           Mounts: [{ Type: 'volume', Source: service.volumeName, Target: template.mountPath }],
           ...(service.publicPort === null ? {} : { PortBindings: { [portKey]: [{ HostPort: String(service.publicPort) }] } }),
           NetworkMode: network,
@@ -300,6 +317,7 @@ export class ServiceManager {
       stores.backups.finish(record.id, { status: 'succeeded', filePath: fileName, sizeBytes: size });
       await this.uploadBackup(service, record.id, path, size, fileName);
       await this.pruneBackups(service);
+      if (record.trigger === 'schedule' && spec.restore !== null) this.checks = this.checks.then(() => this.checkBackup(service, record.id));
     } catch (error) {
       await rm(path, { force: true });
       stores.backups.finish(record.id, { status: 'failed', error: errorMessage(error) });
@@ -374,6 +392,62 @@ export class ServiceManager {
     const source = await this.openBackup(service, backup);
     if (source === null || source.size === null) throw new AppError('bad_request', 'The backup file is no longer available on the server or in S3');
     await this.restoreStream(service, source.stream as AsyncIterable<Buffer>, source.size);
+  }
+
+  /**
+   * Once a week, prove that a scheduled backup restores: into a throwaway container of the same image, without a
+   * network and with a volume of its own. The copy is then dumped again, because an engine can report success after
+   * reading half a file. Never rejects: a backup that does not restore is marked and reported.
+   */
+  async checkBackup(service: ServiceRecord, backupId: string): Promise<void> {
+    const { stores, connections, logger, notifier } = this.ctx;
+    const backup = stores.backups.get(backupId);
+    if (backup === undefined || backup.sizeBytes === null || !stores.backups.isCheckDue(service.id)) return;
+    // shortcut: the unpacked size is guessed at ten times the backup's, upgrade by asking the engine for its data size.
+    const host = stores.metrics.latestHost(service.serverId);
+    const memory = (service.memoryLimitMb ?? 1024) * 1024 ** 2;
+    if (host === undefined || host.memTotal - host.memUsed < memory || host.diskTotal - host.diskUsed < backup.sizeBytes * 10 + 5 * GIB) {
+      logger.info('A backup was not tried out: the server has too little free memory or disk for it', { serviceId: service.id });
+      return;
+    }
+    const copy = { ...service, containerName: `ploy-check-${idPart(service.id, 10)}` };
+    const again = join(this.backupDir(service.id), `${backupId}.check`);
+    try {
+      const docker = await connections.docker(service.serverId);
+      const base = this.containerBase(catalogEntry(service.type).container(service.version, service.credentials));
+      await docker.removeContainer(copy.containerName, { force: true, volumes: true });
+      try {
+        await docker.createContainer(copy.containerName, {
+          ...base,
+          Labels: { [LABEL_MANAGED]: 'true', [LABEL_ROLE]: CHECK_ROLE },
+          // It gives way to everything else on the server.
+          HostConfig: { ...base.HostConfig, Memory: memory, NanoCpus: 1e9, CpuShares: 128, NetworkMode: 'none' },
+        });
+        await docker.startContainer(copy.containerName);
+        await this.waitHealthy(copy);
+        // Some engines answer once while they still set themselves up and then restart: a first failure is not the verdict.
+        await this.restore(copy, backup).catch(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 15_000));
+          await this.waitHealthy(copy);
+          await this.restore(copy, backup);
+        });
+        const size = await this.dumpToFile(copy, again);
+        if (size < backup.sizeBytes / 2) throw new Error(`only ${size} of ${backup.sizeBytes} bytes came back`);
+      } finally {
+        await rm(again, { force: true });
+        await docker.removeContainer(copy.containerName, { force: true, volumes: true });
+      }
+      stores.backups.setChecked(backupId);
+      stores.backups.setCheckDue(service.id, Date.now() + CHECK_EVERY_MS);
+      logger.info('A backup was restored as a check', { serviceId: service.id, backupId });
+    } catch (error) {
+      const message = `Restoring this backup as a check failed: ${errorMessage(error)}`;
+      logger.warn(message, { serviceId: service.id, backupId });
+      stores.backups.setWarning(backupId, message);
+      stores.backups.setCheckDue(service.id, Date.now() + DAY_MS);
+      notifier.backupFailed(service, message);
+    }
+    emit(this.ctx, service.teamId, { type: 'backup.updated', id: backupId, serviceId: service.id });
   }
 
   /** Hand a dump of `size` bytes to the container and run the engine's restore command on it (restores and imports). */

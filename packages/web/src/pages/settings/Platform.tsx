@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Globe, RefreshCw } from 'lucide-react';
 import { isWildcardDnsHost, platformSettingsSchema, type PlatformSettingsDto, type PlatformSettingsInput } from '@ploy/shared';
 import { Status } from '../../components/Status.tsx';
-import { Button, Callout, Field, Input, Skeleton, Switch } from '../../components/ui.tsx';
+import { RelativeTime } from '../../components/Time.tsx';
+import { Button, Callout, Field, Input, Select, Skeleton, Switch } from '../../components/ui.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useMe, usePanelDomainStatus, useSettings } from '../../lib/queries.ts';
+import { keys, useMe, usePanelDomainStatus, useS3Destinations, useSettings } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 import { SettingsSection } from './SettingsLayout.tsx';
 import { UpdatesCard } from './UpdatesCard.tsx';
@@ -109,6 +110,7 @@ interface Form {
   buildConcurrency: string;
   imageRetention: string;
   metricsRetentionDays: string;
+  panelBackupDestinationId: string;
   allowGithubSignup: boolean;
 }
 
@@ -119,6 +121,7 @@ const toForm = (settings: PlatformSettingsDto): Form => ({
   buildConcurrency: String(settings.buildConcurrency),
   imageRetention: String(settings.imageRetention),
   metricsRetentionDays: String(settings.metricsRetentionDays),
+  panelBackupDestinationId: settings.panelBackupDestinationId ?? '',
   allowGithubSignup: settings.allowGithubSignup,
 });
 
@@ -126,6 +129,7 @@ export function PlatformPage() {
   const { m, t, plural } = useI18n();
   const settings = useSettings();
   const me = useMe();
+  const destinations = useS3Destinations();
   const [form, setForm] = useState<Form | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   /** The certificate email was filled in for the suggested address: said once, next to the field. */
@@ -172,6 +176,7 @@ export function PlatformPage() {
           buildConcurrency: Number(form.buildConcurrency),
           imageRetention: Number(form.imageRetention),
           metricsRetentionDays: Number(form.metricsRetentionDays),
+          panelBackupDestinationId: form.panelBackupDestinationId === '' ? null : form.panelBackupDestinationId,
           allowGithubSignup: form.allowGithubSignup,
         };
         const result = validate(m, platformSettingsSchema, payload);
@@ -226,6 +231,33 @@ export function PlatformPage() {
             <Input {...text('metricsRetentionDays', true)} inputMode="numeric" />
           </Field>
         </div>
+      </SettingsSection>
+      <SettingsSection title={m.platform.panelBackup} hint={m.platform.panelBackupHint}>
+        <Field label={m.s3.copyTo} error={errors.panelBackupDestinationId}>
+          <Select value={form.panelBackupDestinationId} onChange={(event) => setForm({ ...form, panelBackupDestinationId: event.target.value })}>
+            <option value="">{m.s3.serverOnly}</option>
+            {/* Chosen by an administrator of another team: kept, not shown as if it were off. */}
+            {form.panelBackupDestinationId !== '' && !(destinations.data ?? []).some((item) => item.id === form.panelBackupDestinationId) && (
+              <option value={form.panelBackupDestinationId}>S3 ({form.panelBackupDestinationId})</option>
+            )}
+            {(destinations.data ?? []).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} ({item.bucket})
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <p className="field__hint">
+          {settings.data.panelBackup.at === null ? (
+            m.platform.panelBackupNever
+          ) : (
+            <>
+              {m.platform.panelBackupLast} <RelativeTime value={settings.data.panelBackup.at} />
+              {settings.data.panelBackup.remote && ' · S3'}
+            </>
+          )}
+        </p>
+        {settings.data.panelBackup.error !== null && <Callout tone="bad">{settings.data.panelBackup.error}</Callout>}
       </SettingsSection>
       <TimezoneCard />
       <UpdatesCard />

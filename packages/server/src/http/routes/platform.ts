@@ -10,7 +10,7 @@ import { isDesktopEngine } from '../../domains/generate.ts';
 import { publicBaseUrl } from '../../github/app.ts';
 import { constantTimeEqual } from '../../lib/crypto.ts';
 import { AppError, notFound } from '../../lib/errors.ts';
-import { audit, body, limit, RateLimiter, requireAuth, requireInstanceAdmin, type Env } from '../core.ts';
+import { audit, body, limit, RateLimiter, requireAuth, requireInstanceAdmin, requireTeam, type Env } from '../core.ts';
 
 export function registerPlatformRoutes(app: Hono<Env>, ctx: Context): void {
   const { stores } = ctx;
@@ -21,8 +21,10 @@ export function registerPlatformRoutes(app: Hono<Env>, ctx: Context): void {
   const settingsDto = (): PlatformSettingsDto => {
     const settings = stores.settings.platform();
     const local = stores.servers.getLocal();
+    const panelBackup = ctx.panelBackup.state();
     return {
       ...settings,
+      panelBackup: { at: panelBackup.at, error: panelBackup.error, remote: panelBackup.remote },
       publicUrl: publicBaseUrl(ctx),
       publicIp: local?.publicIp ?? null,
       // On a workstation the public address is the router's: a name made from it would not reach this machine.
@@ -43,6 +45,9 @@ export function registerPlatformRoutes(app: Hono<Env>, ctx: Context): void {
     if (input.platformDomain != null && stores.domains.findByHost(input.platformDomain) !== undefined) {
       throw new AppError('domain_taken', 'This domain is already used by an application', { params: { host: input.platformDomain } });
     }
+    // Only a new choice is checked: the form sends the present one along, and another administrator's team may not own it.
+    const destinationId = input.panelBackupDestinationId ?? null;
+    if (destinationId !== null && destinationId !== before.panelBackupDestinationId && stores.s3.getForTeam(requireTeam(c).teamId, destinationId) === undefined) throw notFound('S3 destination');
     // Names under sslip.io or nip.io get their certificate from ZeroSSL, which issues only to an account with an email.
     // Checked when such a name is being set (or the email removed), so settings saved before this rule keep saving.
     const next = { ...before, ...input };
@@ -57,6 +62,8 @@ export function registerPlatformRoutes(app: Hono<Env>, ctx: Context): void {
     if (before.platformDomain !== after.platformDomain || before.acmeEmail !== after.acmeEmail) {
       for (const server of stores.servers.listAll()) void ctx.proxy.requestSync(server.id).catch(() => undefined);
     }
+    // Tried at once, so a destination that does not work is seen now and not on the day it is needed.
+    if (after.panelBackupDestinationId !== null && before.panelBackupDestinationId !== after.panelBackupDestinationId) void ctx.panelBackup.run().catch(() => undefined);
     if (before.buildConcurrency !== after.buildConcurrency) ctx.deployer.tick();
     if (before.timezone !== after.timezone) {
       // Schedules are wall-clock times in the zone: every stored next run moves with it. Running containers keep their TZ until recreated.

@@ -582,5 +582,6 @@ export function backupDto(ctx: Context, backup: BackupRecord): BackupDto {
     finishedAt: backup.finishedAt,
     remote: backup.remoteDestinationId === null || backup.remoteKey === null ? null : { destinationId: backup.remoteDestinationId, destinationName: destination?.name ?? null, key: backup.remoteKey },
     onServer: backup.filePath !== null && existsSync(join(ctx.config.dataDir, 'backups', backup.serviceId, backup.filePath)),
+    checkedAt: backup.checkedAt,
   };
 }

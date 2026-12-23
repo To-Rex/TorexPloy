@@ -63,7 +63,7 @@ function RunsPanel({ appId, job }: { appId: string; job: CronJobDto }) {
 
 export function CronTab() {
   const app = useAppContext();
-  const { m, t } = useI18n();
+  const { m, t, timezone } = useI18n();
   const confirm = useConfirm();
   const jobs = useCronJobs(app.id);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -193,7 +193,7 @@ export function CronTab() {
             <Field label={m.cron.name} error={errors.name}>
               <Input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} autoFocus />
             </Field>
-            <Field label={m.cron.schedule} hint={m.cron.scheduleHint} error={errors.schedule}>
+            <Field label={m.cron.schedule} hint={t(m.cron.scheduleHint, { zone: timezone })} error={errors.schedule}>
               <Input mono value={draft.schedule} onChange={(event) => setDraft({ ...draft, schedule: event.target.value })} spellCheck={false} />
             </Field>
             <div className="row wrap" style={{ gap: 6, marginTop: -6 }}>

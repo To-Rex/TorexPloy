@@ -13,7 +13,7 @@
  */
 import { emit, type Context } from '../context.ts';
 import type { ContainerSummary, DockerClient } from '../docker/client.ts';
-import { LABEL_APP, LABEL_DEPLOYMENT, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE } from '../docker/naming.ts';
+import { CHECK_ROLE, LABEL_APP, LABEL_DEPLOYMENT, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE } from '../docker/naming.ts';
 import { errorMessage } from '../lib/errors.ts';
 import { eachLimit } from '../lib/pool.ts';
 import type { ApplicationRecord } from '../store/index.ts';
@@ -163,6 +163,7 @@ export class Reconciler {
       const orphanService = role === 'service' && !serviceIds.has(container.Labels[LABEL_SERVICE] ?? '');
       const finishedCron = role === 'cron' && container.State === 'exited' && Date.now() / 1000 - container.Created > 3_600;
       if (orphanApp || orphanService || finishedCron) await docker.removeContainer(container.Id, { force: true }).catch(() => undefined);
+      if (role === CHECK_ROLE && Date.now() / 1000 - container.Created > 12 * 3_600) await docker.removeContainer(container.Id, { force: true, volumes: true }).catch(() => undefined);
     }
     for (const id of restartCounts.keys()) if (!containers.some((container) => container.Id === id)) restartCounts.delete(id);
 

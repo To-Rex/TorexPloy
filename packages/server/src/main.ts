@@ -23,6 +23,7 @@ import { errorMessage } from './lib/errors.ts';
 import { createLogger } from './lib/logger.ts';
 import { eachLimit } from './lib/pool.ts';
 import { Secrets } from './lib/secrets.ts';
+import { applyRestore, PanelBackup } from './jobs/panel-backup.ts';
 import { ResourceAlerts } from './metrics/alerts.ts';
 import { MetricsCollector } from './metrics/collector.ts';
 import { Notifier } from './notifications/notifier.ts';
@@ -31,6 +32,7 @@ import { ProxyManager } from './proxy/manager.ts';
 import { EventBus } from './realtime/bus.ts';
 import { ConnectionManager } from './servers/connections.ts';
 import { ServerManager } from './servers/manager.ts';
+import { clearLeftSessions } from './servers/ssh.ts';
 import { ServiceManager } from './services/manager.ts';
 import { StorageManager } from './storage/manager.ts';
 import { TransferManager } from './transfer/manager.ts';
@@ -70,6 +72,7 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   ctx.gitProviders = new GitProviders(ctx);
   ctx.metrics = new MetricsCollector(ctx);
   ctx.alerts = new ResourceAlerts(ctx);
+  ctx.panelBackup = new PanelBackup(ctx);
   ctx.domains = new DomainChecker(ctx);
   ctx.cron = new CronRunner(ctx);
   ctx.maintenance = new Maintenance(ctx);
@@ -93,6 +96,7 @@ function schedule(ctx: Context): Scheduler {
   scheduler.every('reconcile', minute, () => ctx.reconciler.reconcileAll(), 20_000);
   scheduler.every('cron', 15_000, () => ctx.cron.tick());
   scheduler.every('backups', 30_000, () => ctx.maintenance.runBackups());
+  scheduler.every('panel-backup', 10 * minute, () => ctx.panelBackup.tick());
   scheduler.every('domains', 5 * minute, () => ctx.domains.sweep(), 2 * minute);
   scheduler.every('auth-prune', 10 * minute, () => ctx.maintenance.pruneAuth());
   scheduler.every('retention', 60 * minute, () => ctx.maintenance.pruneRetention(), 5 * minute);
@@ -107,8 +111,13 @@ function schedule(ctx: Context): Scheduler {
 }
 
 async function start(): Promise<void> {
+  // A backup unpacked by `cli.ts restore` takes the database's place before anything has opened it.
+  const found = loadConfig();
+  const kept = applyRestore(found.dataDir, found.databasePath);
+  clearLeftSessions();
   const ctx = await createContext();
   const { config, logger, stores } = ctx;
+  if (kept !== null) logger.info('The panel was restored from a backup', { previousDatabase: kept });
 
   // Recovery before accepting work: interrupted deployments, runs and backups are closed out.
   ctx.deployer.recover();

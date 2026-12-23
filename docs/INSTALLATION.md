@@ -54,13 +54,34 @@ Ikkala yoʻlda ham faqat control-plane konteyneri almashtiriladi. Docker’siz i
 
 ### Zaxira nusxa
 
-Barcha holat `/var/lib/torexploy` katalogida saqlanadi: SQLite bazasi, `secret.key` (shifrlash kaliti), loglar va DB zaxira nusxalari. Ishlab turgan tizimdan izchil nusxa olish:
+Barcha holat `/var/lib/torexploy` katalogida saqlanadi: SQLite bazasi, `secret.key` (shifrlash kaliti), loglar va DB zaxira nusxalari.
+
+Panel har kecha soat 3 da oʻz bazasining shifrlangan nusxasini `/var/lib/torexploy/backups/panel/` ga oladi va oxirgi yettitasini saqlaydi. Ikki ishni bir marta qilib qoʻying:
+
+1. **Sozlamalar → Veb-server → Panelning zaxira nusxasi** boʻlimida S3 manzilini tanlang. Shunda nusxa serverdan tashqarida ham turadi (oxirgi 30 tasi) va server butunlay yoʻqolsa ham qoladi.
+2. `/var/lib/torexploy/secret.key` faylini alohida, ishonchli joyga (masalan parol menejeriga) koʻchiring. Nusxa shu kalit bilan shifrlangan: kalitsiz uni hech kim, siz ham ocha olmaysiz.
+
+Nusxani hozir olish:
 
 ```sh
-docker exec ploy-control node packages/server/src/cli.ts backup /var/lib/torexploy/torexploy-backup.db
+docker exec ploy-control node packages/server/src/cli.ts panel-backup
 ```
 
-`secret.key` faylisiz saqlangan sirlar (env oʻzgaruvchilar, SSH kalitlar, parollar) ochilmaydi. Uni baza bilan birga saqlang.
+Nusxada serverlar, loyihalar, domenlar, oʻzgaruvchilar, jadvallar va foydalanuvchilar bor. Metrikalar, loglar, yuklangan arxivlar, ilovalarning disklari va maʼlumotlar bazalari unda yoʻq: disk va bazalarning oʻz zaxirasi bor, ularni ham S3 ga yoʻnaltiring.
+
+### Server yoʻqolsa: panelni yangi serverda tiklash
+
+1. Yangi serverga TorexPloy’ni odatdagidek oʻrnating (eski versiyadan past boʻlmasin).
+2. Zaxira faylini va eski `secret.key` ni yangi serverga, masalan `/var/lib/torexploy/old.backup` va `/var/lib/torexploy/old.key` ga koʻchiring.
+3. Tiklang va panelni qayta ishga tushiring:
+
+```sh
+docker exec ploy-control node packages/server/src/cli.ts restore /var/lib/torexploy/old.backup /var/lib/torexploy/old.key
+docker restart ploy-control
+rm /var/lib/torexploy/old.key
+```
+
+Eski email va parolingiz bilan kiring. Boshqa serverlardagi ilovalar bu vaqtda toʻxtamaydi, panel ularga oʻzi qayta ulanadi. Yoʻqolgan serverning oʻzidagi ilovalarni qayta deploy qiling, bazalarini zaxirasidan tiklang va domenlarning DNS yozuvini yangi IP manzilga oʻzgartiring. Yangi panelning tiklashdan oldingi bazasi `/var/lib/torexploy/before-restore-…` papkasida qoladi.
 
 ### Tiklash buyruqlari
 
