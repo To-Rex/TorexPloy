@@ -4,6 +4,12 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.6] - 2026-12-23
+
+### Oʻzgardi
+- Bogʻliqliklar yangilandi, Dependabot’ning yetti taklifi koʻrib chiqilib qoʻllandi. Server: Hono 4 → 5, `@hono/node-server`, `ws`, `zod`, `@anthropic-ai/sdk`. Dashboard: React, React Router, TanStack Query, Vite, lucide. Asboblar: TypeScript 7.1. Hono 5 ga oʻtish kodni oʻzgartirishni talab qilmadi; uning oʻzgarishlar roʻyxati loyiha kodi bilan birma-bir solishtirildi.
+- GitHub Actions yangi versiyalarda: `actions/setup-node` v7, `docker/build-push-action` v7, `docker/login-action`, `docker/setup-buildx-action` va `docker/setup-qemu-action` v4.
+
 ## [0.13.5] - 2026-12-23
 
 ### Tuzatildi

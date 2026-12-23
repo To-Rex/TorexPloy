@@ -303,7 +303,12 @@ test('a volume is copied through a helper container, paused for when asked, kept
     const oldestFile = h.ctx.volumeBackups.file(h.ctx.stores.volumeBackups.get(first!.id)!)!;
     assert.ok(existsSync(oldestFile));
     await h.call(h.tokens.developer, 'POST', `${base}/${volume.id}/backups`);
-    const kept = (await h.settle(volume.id)).filter((backup) => backup.status === 'succeeded');
+    // The oldest copy is removed a moment after the new one is marked done: wait for that instead of racing it.
+    let kept: VolumeBackupDto[] = [];
+    for (let attempt = 0; attempt < 200 && kept.length !== 2; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 10));
+      kept = (await h.settle(volume.id)).filter((backup) => backup.status === 'succeeded');
+    }
     assert.equal(kept.length, 2);
     assert.ok(!kept.some((backup) => backup.id === first!.id));
     assert.ok(!existsSync(oldestFile), 'its file went with it');
