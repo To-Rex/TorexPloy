@@ -147,12 +147,15 @@ test('symlinks and system files are skipped, directories made, and a hostile arc
       { path: 'site/index.html', data: text('hi') },
       { path: 'site/link', data: text('../../etc/passwd'), mode: 0o120777 },
       { path: '__MACOSX/site/._index.html', data: text('fork') },
+      { path: '.git/config', data: text('[core]\n\tfsmonitor = "touch /tmp/x"\n') },
+      { path: 'site/vendor/.GIT/hooks/pre-commit', data: text('#!/bin/sh\n'), mode: 0o755 },
+      { path: 'site/module/.git', data: text('gitdir: /tmp/elsewhere\n') },
       { path: 'site/.DS_Store', data: text('finder') },
       { path: 'site/images/.keep', data: new Uint8Array(0) },
     ]);
     const entries = await readZipDirectory(path);
     assert.equal(entries.find((entry) => entry.path === 'site/link')!.isSymlink, true);
-    assert.deepEqual(summarizeZip(entries), { files: 2, bytes: 2, skipped: 3 }, "the symlink, the resource fork and .DS_Store are skipped");
+    assert.deepEqual(summarizeZip(entries), { files: 2, bytes: 2, skipped: 6 }, "the symlink, the resource fork, .DS_Store and every .git are skipped");
     const out = join(dir, 'out');
     await extractZip(path, out, { maxFiles: 10, maxBytes: 1000 });
     assert.deepEqual(readdirSync(out).sort(), ['site']);

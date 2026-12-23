@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HttpBindings } from '@hono/node-server';
@@ -369,6 +369,32 @@ test('a read-only connection cannot make a "reading" command write or run anythi
     assert.match(h.text(answer.body), /may change things but not delete or destroy them/, command);
     assert.equal(existsSync(kept), true, command);
   }
+});
+
+test('a read-only connection never gets secret values; one that may change gets them after the yes', async () => {
+  const h = await harness();
+  const dotenv = join(h.dir, '.env');
+  writeFileSync(dotenv, 'API_TOKEN=tok-live-4242\n');
+  const where = `server:${h.local.id}`;
+  const attempts: [string, Record<string, unknown>][] = [
+    ['shell', { server: h.local.id, command: `cat ${dotenv}` }],
+    ['shell', { server: h.local.id, command: `cat ${h.dir}/.en?` }],
+    ['shell', { server: h.local.id, command: `base64 ${dotenv}` }],
+    ['shell', { server: h.local.id, command: `grep . ${h.dir}/.env` }],
+    ['file_read', { where, path: dotenv }],
+    ['file_search', { where, path: h.dir, pattern: 'API_' }],
+  ];
+  const reader = h.users.root.token('read', 'Viewer app');
+  const writer = h.users.root.token('write', 'Writer app');
+  for (const [tool, args] of attempts) {
+    for (const token of [reader, writer]) assert.doesNotMatch(h.text((await h.call(token, tool, args)).body), /tok-live|dG9rLWxpdm/, JSON.stringify(args));
+    // Neither asking for them nor claiming the user's yes changes that for a connection that only reads.
+    const forced = h.text((await h.call(reader, tool, { ...args, reveal: true, confirm: true })).body);
+    assert.match(forced, /can only read, and this step would show secret values/, JSON.stringify(args));
+  }
+  const ask = { where, path: dotenv, reveal: true };
+  assert.doesNotMatch(h.text((await h.call(writer, 'file_read', ask)).body), /tok-live/);
+  assert.match(h.text((await h.call(writer, 'file_read', { ...ask, confirm: true })).body), /API_TOKEN=tok-live-4242/);
 });
 
 test('a call that takes a while is answered as a stream, with progress for clients that asked for it', async () => {

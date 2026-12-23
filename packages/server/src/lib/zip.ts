@@ -58,7 +58,7 @@ export interface ZipSummary {
   files: number;
   /** Their total size once unpacked. */
   bytes: number;
-  /** Entries left out: system files and symlinks. */
+  /** Entries left out: system files, `.git` and symlinks. */
   skipped: number;
 }
 
@@ -111,6 +111,9 @@ export function safeEntryPath(rawName: string): { path: string; isDirectory: boo
 
 function isSystemPath(path: string): boolean {
   const segments = path.split('/');
+  // A `.git` (folder or file, at any depth) is configuration for git, and git runs the programs it names:
+  // `core.fsmonitor`, a clean filter. Nothing here builds from history, so an archive's own is never unpacked.
+  if (segments.some((segment) => segment.toLowerCase() === '.git')) return true;
   return SYSTEM_DIRS.has(segments[0]!) || SYSTEM_FILES.has(segments[segments.length - 1]!);
 }
 

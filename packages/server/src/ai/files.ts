@@ -173,7 +173,11 @@ export async function confine(root: string, path: string): Promise<string> {
   const target = resolve(root, cleaned);
   const lexical = relative(root, target);
   if (lexical === '..' || lexical.startsWith(`..${sep}`) || resolve(root, lexical) !== target) throw new ToolError(`${path} is outside the working copy`);
-  if (lexical.split(sep)[0] === '.git') throw new ToolError('The .git directory is managed by TorexAi and cannot be read or written');
+  // At any depth and through any link: git runs the programs its configuration names.
+  const refuseGit = (inside: string): void => {
+    if (inside.split(sep).some((segment) => segment.toLowerCase() === '.git')) throw new ToolError('The .git directory is managed by TorexAi and cannot be read or written');
+  };
+  refuseGit(lexical);
   // The nearest existing ancestor must still be inside the root once symlinks are followed.
   let existing = target;
   for (;;) {
@@ -181,6 +185,7 @@ export async function confine(root: string, path: string): Promise<string> {
     if (real !== null) {
       const realRoot = await realpath(root);
       if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new ToolError(`${path} leads outside the working copy`);
+      refuseGit(relative(realRoot, real));
       break;
     }
     const parent = dirname(existing);

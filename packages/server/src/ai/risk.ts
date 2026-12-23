@@ -155,7 +155,8 @@ function curlOnlyReads(args: string[]): boolean {
       // gopher and dict write raw bytes to any port; curl also picks dict or ftp from a host name that starts with it.
       if (/^[a-z][a-z0-9+.-]*:\//i.test(arg) ? !/^https?:\//i.test(arg) : /^(ftp|dict|ldap|imap|smtp|pop3)\./i.test(arg)) return false;
     } else if (CURL_SWITCH.test(arg)) continue;
-    else if (CURL_TEXT.has(arg)) index += 1;
+    // `-H @file` sends the file's lines as headers.
+    else if (CURL_TEXT.has(arg) && !value.startsWith('@')) index += 1;
     else if (CURL_NUMBER.has(arg) && /^\d+(\.\d+)?$/.test(value)) index += 1;
     else if ((arg === '-o' || arg === '--output') && value === '/dev/null') index += 1;
     else if ((arg === '-X' || arg === '--request') && (value === 'GET' || value === 'HEAD')) index += 1;
@@ -271,10 +272,12 @@ export function splitCommand(command: string): string[] | null {
 }
 
 /** One word of a command, as the program receives it. */
-interface Word {
+export interface Word {
   text: string;
   /** The shell still rewrites it (`$var`, `{a,b}`, a leading `*`), so the text is not what the program gets. */
   open: boolean;
+  /** Something in it, wherever it stands, is filled in by the shell: a wildcard, a brace list, a variable. */
+  wild: boolean;
 }
 
 /**
@@ -288,7 +291,7 @@ export function shellWords(segment: string): { words: Word[]; bare: string } | n
   let word: Word | null = null;
   let quote: '"' | "'" | null = null;
   const put = (text: string): Word => {
-    word ??= { text: '', open: false };
+    word ??= { text: '', open: false, wild: false };
     word.text += text;
     return word;
   };
@@ -310,7 +313,8 @@ export function shellWords(segment: string): { words: Word[]; bare: string } | n
     }
     if (quote === '"') {
       if (char === '"') quote = null;
-      else put(char).open ||= char === '$';
+      else if (char === '$') Object.assign(put(char), { open: true, wild: true });
+      else put(char);
       continue;
     }
     if (char === '"' || char === "'") {
@@ -329,6 +333,7 @@ export function shellWords(segment: string): { words: Word[]; bare: string } | n
     const glob = words.length > 0 && (char === '*' || char === '?' || char === '[');
     const current = put('');
     current.open ||= (glob && (current.text === '' || current.text.startsWith('-'))) || char === '$' || char === '{' || char === '}';
+    current.wild ||= /[*?[{$]/.test(char);
     current.text += char;
   }
   if (quote !== null) return null;

@@ -17,7 +17,8 @@ import { MCP_MODERN_VERSIONS, MCP_VERSIONS, type TokenAccess, type TokenKind } f
 import type { Actor } from '../ai/internal.ts';
 import { ToolError } from '../ai/files.ts';
 import { clipForModel, STORED_OUTPUT_MAX } from '../ai/manager.ts';
-import { maskSecrets, toolFailure } from '../ai/tools.ts';
+import { maskSecrets } from '../ai/secrets.ts';
+import { toolFailure } from '../ai/tools.ts';
 import type { ToolPlan } from '../ai/types.ts';
 import type { Context } from '../context.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
@@ -266,7 +267,7 @@ export class McpManager {
 
     // The reach of the connection comes first: no yes from anyone makes a read-only connection write.
     if (caller.access === 'read' && (plan.risk !== 'safe' || plan.confirm === true)) {
-      const text = `Not run: this connection can only read, and this step would change something (${described}). The user can do it in the TorexPloy dashboard, or connect again with a reach that allows it.`;
+      const text = `Not run: this connection can only read, and this step would ${plan.risk === 'safe' ? 'show secret values' : 'change something'} (${described}). The user can do it in the TorexPloy dashboard, or connect again with a reach that allows it.`;
       record(plan, 'rejected', text);
       return textResult(text, true);
     }

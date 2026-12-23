@@ -4,6 +4,14 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.7] - 2026-12-23
+
+### Tuzatildi
+- **Xavfsizlik.** Yuklangan arxiv ichidagi `.git` papkasi panel serverida dastur ishga tushira olardi: arxivni `developer` rolidagi har qanday aʼzo yuklashi mumkin, dastur esa TorexAi shu ilova kodini ochganda ishlardi. Endi arxivdagi `.git` hech qachon ochilmaydi, TorexAi ham istalgan chuqurlikdagi yoki havola orqasidagi `.git` ga yoza olmaydi. Jamoangizda bir necha kishi boʻlsa, yangilashni kechiktirmang.
+- **Xavfsizlik.** TorexAi va faqat oʻqish huquqli MCP ulanishi `/etc/shadow`, SSH kalitlari va `.env` fayllarini soʻramasdan oʻqiy olardi. Endi buyruq chiqishi, fayllar, qidiruv, loglar va Compose matnidagi parol, token va kalitlar modelga `[hidden]` koʻrinishida boradi (siz oʻz ekraningizda toʻliq koʻrasiz). Qiymatning oʻzi kerak boʻlsa, sizdan ruxsat soʻraladi; faqat oʻqish huquqli ulanish uni ruxsat bilan ham ola olmaydi.
+- `curl -H @fayl` koʻrinishidagi buyruq fayl mazmunini tashqariga yuborishi mumkin edi; endi u “faqat oʻqiydi” deb hisoblanmaydi.
+- Uzun matnli API javobidagi parollarni yashirish matn uzunligining kvadratiga mos vaqt olardi va panelni sekinlashtirardi.
+
 ## [0.13.6] - 2026-12-23
 
 ### Oʻzgardi

@@ -28,7 +28,7 @@ import { ToolError } from './files.ts';
 
 /** The commit the working copy started from: diffs are taken against it. */
 const BASE_TAG = 'ploy-ai-base';
-const IDENTITY = ['-c', 'user.name=TorexAi', '-c', 'user.email=torexai@torexploy.local', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+const IDENTITY = ['-c', 'user.name=TorexAi', '-c', 'user.email=torexai@torexploy.local', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 /** What a deployed working copy may weigh, as files on disk. */
 const PACK_MAX_BYTES = 400 * 1024 * 1024;
 const DIFF_MAX = 60_000;

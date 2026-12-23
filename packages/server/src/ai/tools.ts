@@ -24,6 +24,7 @@ import { codeFiles, containerFiles, FILE_MAX, hostFiles, isBinary, replaceText, 
 import type { HostShell } from './host.ts';
 import type { Actor, InternalApi } from './internal.ts';
 import { classifyCommand, classifyHostWrite } from './risk.ts';
+import { HIDDEN, isDotenv, isSecretFile, maskSearch, maskSecrets, maskText, readsSecrets, storedSecrets, type MaskOptions } from './secrets.ts';
 import type { AiSettings } from './settings.ts';
 import type { SkillEntry, SkillManager } from './skills/manager.ts';
 import { mimeFor, safeFileName, type AiFileStorage } from './storage.ts';
@@ -191,55 +192,36 @@ function audit(env: ToolEnv, action: string, target: { type: string; id?: string
 // Secrets and size
 // ---------------------------------------------------------------------------
 
-export const HIDDEN = '[hidden]';
-const SECRET_FIELD = /pass(word|phrase)?$|secret|token$|^token|api[-_]?key|private[-_]?key|credential|authorization|^dsn$|connection(string|url|uri)|hookurl|^(access|secret)key$|^webhook(url)?$/i;
-const NOT_SECRET_FIELD = /(id|at|hint|count|name|expires|public[-_]?key|fingerprint|kind|type|enabled)$/i;
-const SECRET_VARIABLE = /(SECRET|TOKEN|PASSW|PASS$|PWD|_KEY$|^KEY$|APIKEY|PRIVATE|CREDENTIAL|DSN|DATABASE_URL|_URL$|_URI$|AUTH|SALT|CERT)/i;
-const URL_PASSWORD = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]+)(@)/gi;
-
-/** A copy of an API answer with passwords, tokens and keys replaced, so they are not sent to a model provider unasked. */
-export function maskSecrets(value: unknown): { value: unknown; masked: boolean } {
-  let masked = false;
-  const hide = (): string => {
-    masked = true;
-    return HIDDEN;
-  };
-  const scrubText = (source: string): string =>
-    source.replace(URL_PASSWORD, (_match, head: string, _password: string, at: string) => {
-      masked = true;
-      return `${head}${HIDDEN}${at}`;
-    });
-  const visit = (node: unknown, key: string | null): unknown => {
-    if (typeof node === 'string') {
-      if (key !== null && node.length > 0 && SECRET_FIELD.test(key) && !NOT_SECRET_FIELD.test(key)) return hide();
-      return scrubText(node);
-    }
-    if (Array.isArray(node)) return node.map((item) => visit(item, key));
-    if (typeof node === 'object' && node !== null) {
-      const record = node as Record<string, unknown>;
-      // An environment variable: its value is secret when its name says so.
-      if (typeof record.key === 'string' && typeof record.value === 'string' && record.value.length > 0 && SECRET_VARIABLE.test(record.key)) {
-        return { ...Object.fromEntries(Object.entries(record).map(([name, item]) => [name, name === 'value' ? hide() : visit(item, name)])) };
-      }
-      const out: Record<string, unknown> = {};
-      for (const [name, item] of Object.entries(record)) {
-        // `.env` text beside a list of variables holds the same values.
-        if (name === 'text' && typeof item === 'string' && Array.isArray(record.variables)) {
-          out[name] = item.replace(/^(\s*#?\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*)(.+)$/gm, (line, head: string, variable: string) => (SECRET_VARIABLE.test(variable) ? `${head}${hide()}` : line));
-        } else out[name] = visit(item, name);
-      }
-      return out;
-    }
-    return node;
-  };
-  return { value: visit(value, null), masked };
-}
-
 function containsHidden(value: unknown): boolean {
   if (typeof value === 'string') return value.includes(HIDDEN);
   if (Array.isArray(value)) return value.some(containsHidden);
   if (typeof value === 'object' && value !== null) return Object.values(value).some(containsHidden);
   return false;
+}
+
+/** Offered by the tools whose answers can hold passwords, tokens and keys. */
+const REVEAL = { type: 'boolean', description: 'Show secret values in the answer; only when they are really needed (the person is asked first)' } as const;
+const REVEAL_NOTE = 'The answer will include secret values (passwords, tokens, keys), which are sent to the model provider.';
+const revealing = (reveal: boolean, preview?: string): Partial<ToolPlan> => (reveal ? { confirm: true, preview: preview === undefined ? REVEAL_NOTE : `${preview}\n\n${REVEAL_NOTE}` } : {});
+
+/** Secret values in an answer hidden from the model; the person's side keeps the whole of it. */
+function guarded(env: ToolEnv, outcome: ToolOutcome, reveal: boolean, mask: (output: string, options: MaskOptions) => string = maskText, options: MaskOptions = {}): ToolOutcome {
+  if (reveal) return outcome;
+  const shown = mask(outcome.output, { ...options, known: storedSecrets(env.ctx) });
+  if (shown === outcome.output) return outcome;
+  return { ...outcome, output: `${shown}\n(Secret values are shown as ${HIDDEN}. Ask for them with reveal: true only when the task needs the values themselves.)`, display: outcome.output };
+}
+
+/** `[hidden]` is also a selector in CSS, so it is refused only where the file's own text does not have it and does hold a secret. */
+function refusePlaceholder(path: string, before: Buffer | null, after: string): void {
+  if (before === null || !after.includes(HIDDEN)) return;
+  const old = before.toString('utf8');
+  if (!old.includes(HIDDEN) && maskText(old, { dotenv: isDotenv(path) }) !== old) throw new ToolError(`The new text contains the placeholder ${HIDDEN}, which would replace a real value. Read the file with reveal: true first, or change only the lines around the value with file_edit.`);
+}
+
+/** A file that only holds secrets is read whole or not at all. */
+function refuseSecretFile(path: string, reveal: boolean): void {
+  if (!reveal && isSecretFile(path)) throw new ToolError(`${path} holds secrets, so it is not shown. If the task really needs its contents, call again with reveal: true; the person is asked first.`);
 }
 
 const LIST_CAP = 60;
@@ -607,14 +589,14 @@ tool(
           const status = `Deployment ${deployment.id}: ${deployment.status}${deployment.errorMessage === null ? '' : ` — ${deployment.errorMessage}`}`;
           if (grep !== undefined) {
             const lines = await readLog(logPath(env.ctx.config.dataDir, 'deployments', deployment.id));
-            return { output: `${status}\n${filterLines(lines.map((line) => stripAnsi(line.text)).join('\n'), grep, tail)}`, summary: deployment.status };
+            return guarded(env, { output: `${status}\n${filterLines(lines.map((line) => stripAnsi(line.text)).join('\n'), grep, tail)}`, summary: deployment.status }, false);
           }
-          return { output: `${status}\n${await deploymentDigest(env, deployment.id, tail)}`, summary: deployment.status };
+          return guarded(env, { output: `${status}\n${await deploymentDigest(env, deployment.id, tail)}`, summary: deployment.status }, false);
         }
         if (kind === 'container') {
           const slash = rest.indexOf('/');
           const server = controlledServer(env, rest.slice(0, slash));
-          return { output: filterLines(await containerLog(env, server.id, rest.slice(slash + 1), grep === undefined ? tail : 2_000, since), grep, tail), summary: '' };
+          return guarded(env, { output: filterLines(await containerLog(env, server.id, rest.slice(slash + 1), grep === undefined ? tail : 2_000, since), grep, tail), summary: '' }, false);
         }
         if (kind === 'app' || kind === 'service') {
           needRole(env, 'viewer', 'Reading logs');
@@ -641,7 +623,7 @@ tool(
               ref = { serverId: app.serverId, container, name: app.name };
             }
           }
-          return { output: filterLines(await containerLog(env, ref.serverId, ref.container, grep === undefined ? tail : 2_000, since), grep, tail), summary: ref.name };
+          return guarded(env, { output: filterLines(await containerLog(env, ref.serverId, ref.container, grep === undefined ? tail : 2_000, since), grep, tail), summary: ref.name }, false);
         }
         throw new ToolError('The target must start with deployment:, app:, service: or container:');
       },
@@ -671,7 +653,7 @@ tool(
           if (isTerminalDeployment(deployment.status)) {
             const took = deployment.durationMs === null ? '' : ` in ${Math.round(deployment.durationMs / 1000)}s`;
             if (deployment.status === 'succeeded') return { output: `Deployment ${id} succeeded${took}.`, summary: 'succeeded' };
-            return { output: `Deployment ${id} ${deployment.status}${took}: ${deployment.errorMessage ?? 'no reason recorded'}\n${await deploymentDigest(env, id, 60)}`, summary: deployment.status, error: deployment.status === 'failed' };
+            return guarded(env, { output: `Deployment ${id} ${deployment.status}${took}: ${deployment.errorMessage ?? 'no reason recorded'}\n${await deploymentDigest(env, id, 60)}`, summary: deployment.status, error: deployment.status === 'failed' }, false);
           }
           if (Date.now() > deadline) return { output: `Deployment ${id} is still ${deployment.status} after ${timeoutSec}s. Call wait_deployment again to keep waiting.`, summary: deployment.status };
           if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -681,6 +663,13 @@ tool(
     };
   },
 );
+
+/** A command that only reads would run unasked, so one that prints a secret file waits for `reveal`. */
+function refuseSecretCommand(command: string, risk: AiRisk, reveal: boolean): void {
+  if (reveal || risk !== 'safe') return;
+  const reason = readsSecrets(command);
+  if (reason !== null) throw new ToolError(`Not run: ${reason}. If the task really needs them, call again with reveal: true; the person is asked first. For a .env file, file_read shows the names with the values hidden.`);
+}
 
 function commandOutput(result: { code: number | null; stdout: string; stderr: string; timedOut: boolean }, seconds: number): ToolOutcome {
   const stdout = stripAnsi(result.stdout).replace(/\n+$/, '');
@@ -698,6 +687,7 @@ tool(
     command: { type: 'string' },
     title: TITLE,
     timeout: { type: 'integer', description: 'Seconds (default 60, at most 900)' },
+    reveal: REVEAL,
   },
   ['server', 'command'],
   (input, env) => {
@@ -705,14 +695,17 @@ tool(
     const command = text(input, 'command', 20_000);
     const timeout = optInt(input, 'timeout', 1, 900, 60);
     const risk = classifyCommand(command);
+    const reveal = optBool(input, 'reveal');
+    refuseSecretCommand(command, risk, reveal);
     return {
       title: optText(input, 'title', 300) ?? '',
       detail: `${server.name} $ ${oneLine(command, 300)}`,
       preview: command,
       risk,
+      ...revealing(reveal, command),
       run: async (signal) => {
         audit(env, 'ai.shell', { type: 'server', id: server.id, name: server.name }, { command: command.slice(0, 500), risk });
-        return commandOutput(await env.host(server.id, command, { timeoutMs: timeout * 1000, signal }), timeout);
+        return guarded(env, commandOutput(await env.host(server.id, command, { timeoutMs: timeout * 1000, signal }), timeout), reveal);
       },
     };
   },
@@ -727,6 +720,7 @@ tool(
     title: TITLE,
     timeout: { type: 'integer', description: 'Seconds (default 60, at most 900)' },
     replica: { type: 'integer', description: 'Which replica (default 0)' },
+    reveal: REVEAL,
   },
   ['target', 'command'],
   async (input, env) => {
@@ -735,17 +729,20 @@ tool(
     const timeout = optInt(input, 'timeout', 1, 900, 60);
     const ref = await containerOf(env, target, optInt(input, 'replica', 0, 50, 0));
     const risk = classifyCommand(command);
+    const reveal = optBool(input, 'reveal');
+    refuseSecretCommand(command, risk, reveal);
     return {
       title: optText(input, 'title', 300) ?? '',
       detail: `${ref.name} $ ${oneLine(command, 300)}`,
       preview: command,
       risk,
+      ...revealing(reveal, command),
       run: async (signal) => {
         audit(env, 'ai.exec', { type: target.startsWith('service:') ? 'service' : 'application', id: target.split(':')[1]?.split('/')[0] ?? null, name: ref.name }, { command: command.slice(0, 500), risk });
         const docker = await env.ctx.connections.docker(ref.serverId);
         try {
           const result = await docker.exec(ref.container, ['sh', '-c', command], { timeoutMs: timeout * 1000, maxOutput: 2_000_000, signal });
-          return commandOutput({ code: result.exitCode, stdout: result.stdout, stderr: result.stderr, timedOut: false }, timeout);
+          return guarded(env, commandOutput({ code: result.exitCode, stdout: result.stdout, stderr: result.stderr, timedOut: false }, timeout), reveal);
         } catch (error) {
           if (signal.aborted) throw error;
           if (/timeout|timed out/i.test(errorMessage(error))) return commandOutput({ code: null, stdout: '', stderr: '', timedOut: true }, timeout);
@@ -761,22 +758,31 @@ const WHERE = { type: 'string', description: 'server:<server id> (the host), app
 tool(
   'file_read',
   'Read a text file with line numbers. Paths are absolute on servers and in containers, relative to the repository root in code.',
-  { where: WHERE, path: { type: 'string' }, offset: { type: 'integer', description: 'First line (default 1)' }, limit: { type: 'integer', description: 'Lines (default 300, at most 1500)' } },
+  { where: WHERE, path: { type: 'string' }, offset: { type: 'integer', description: 'First line (default 1)' }, limit: { type: 'integer', description: 'Lines (default 300, at most 1500)' }, reveal: REVEAL },
   ['where', 'path'],
   async (input, env) => {
     const { target } = await place(env, text(input, 'where', 200));
     const path = text(input, 'path', 2_000);
     const offset = optInt(input, 'offset', 1, 10_000_000, 1);
     const limit = optInt(input, 'limit', 1, 1_500, 300);
+    const reveal = optBool(input, 'reveal');
+    refuseSecretFile(path, reveal);
     return {
       title: '',
       detail: `${target.label}: ${path}`,
       risk: 'safe',
+      ...revealing(reveal),
       run: async () => {
         const data = await target.read(path);
         if (data === null) throw new ToolError(`${path} does not exist in ${target.label}.`);
         if (isBinary(data)) return { output: `${path} is a binary file of ${data.length} bytes.`, summary: 'binary' };
-        return { output: textWindow(data, offset, limit), summary: `${data.length} bytes` };
+        const window = (output: string): string => textWindow(Buffer.from(output, 'utf8'), offset, limit);
+        const whole = data.toString('utf8');
+        // Masked before it is cut into lines: a key is recognised by its first line.
+        const hidden = guarded(env, { output: whole, summary: '' }, reveal, maskText, { dotenv: isDotenv(path), code: target.kind === 'code' });
+        if (hidden.display === undefined) return { output: textWindow(data, offset, limit), summary: `${data.length} bytes` };
+        const [body, note] = [hidden.output.slice(0, hidden.output.lastIndexOf('\n')), hidden.output.slice(hidden.output.lastIndexOf('\n') + 1)];
+        return { output: `${window(body)}\n${note}`, summary: `${data.length} bytes`, display: window(whole) };
       },
     };
   },
@@ -798,7 +804,7 @@ tool(
 tool(
   'file_search',
   'Search file contents for a regular expression (grep -rn). Returns file:line:text.',
-  { where: WHERE, pattern: { type: 'string' }, path: { type: 'string', description: 'Directory to search (default: the repository root in code; required elsewhere)' }, glob: { type: 'string', description: 'Only files matching, e.g. *.ts' } },
+  { where: WHERE, pattern: { type: 'string' }, path: { type: 'string', description: 'Directory to search (default: the repository root in code; required elsewhere)' }, glob: { type: 'string', description: 'Only files matching, e.g. *.ts' }, reveal: REVEAL },
   ['where', 'pattern'],
   async (input, env) => {
     const { target } = await place(env, text(input, 'where', 200));
@@ -806,7 +812,14 @@ tool(
     const path = optText(input, 'path', 2_000) ?? (target.kind === 'code' ? '' : undefined);
     if (path === undefined) throw new ToolError('"path" is required when searching a server or a container (searching all of / would take forever)');
     const glob = optText(input, 'glob', 200);
-    return { title: '', detail: `${target.label}: /${pattern}/ in ${path || '.'}`, risk: 'safe', run: async () => ({ output: await target.search(pattern, path, glob), summary: '' }) };
+    const reveal = optBool(input, 'reveal');
+    return {
+      title: '',
+      detail: `${target.label}: /${pattern}/ in ${path || '.'}`,
+      risk: 'safe',
+      ...revealing(reveal),
+      run: async () => guarded(env, { output: await target.search(pattern, path, glob), summary: '' }, reveal, maskSearch, { code: target.kind === 'code' }),
+    };
   },
 );
 
@@ -842,6 +855,7 @@ tool(
       risk: writeRisk(path),
       run: async () => {
         const before = await target.read(path).catch(() => null);
+        refusePlaceholder(path, before, content);
         const undo = await snapshot(env, target, where, path, before);
         await target.write(path, Buffer.from(content, 'utf8'));
         if (target.kind !== 'code') audit(env, 'ai.file_written', { type: target.kind, name: `${target.label}: ${path}` }, { bytes: Buffer.byteLength(content), created: before === null });
@@ -873,6 +887,7 @@ tool(
         if (before === null) throw new ToolError(`${path} does not exist in ${target.label}.`);
         if (isBinary(before)) throw new ToolError(`${path} is a binary file.`);
         const replaced = replaceText(before.toString('utf8'), old, fresh, all);
+        refusePlaceholder(path, before, fresh);
         const undo = await snapshot(env, target, where, path, before);
         await target.write(path, Buffer.from(replaced.text, 'utf8'));
         if (target.kind !== 'code') audit(env, 'ai.file_written', { type: target.kind, name: `${target.label}: ${path}` }, { replacements: replaced.count });
@@ -921,7 +936,7 @@ tool(
         risk: 'safe',
         run: async () => {
           const diff = await workspaces.diff(dir);
-          return { output: diff.files === 0 ? 'Nothing has been changed yet.' : `${diff.stat}\n\n${diff.patch}`, summary: `${diff.files} file${diff.files === 1 ? '' : 's'}` };
+          return guarded(env, { output: diff.files === 0 ? 'Nothing has been changed yet.' : `${diff.stat}\n\n${diff.patch}`, summary: `${diff.files} file${diff.files === 1 ? '' : 's'}` }, false, maskText, { code: true });
         },
       };
     }

@@ -585,7 +585,12 @@ Panelga oʻrnatilgan agent: model bilan suhbat, asboblar chaqiruvi, tasdiqlash v
   soʻragan odamning hozirgi roli bilan bajariladi.
 - **Maxfiy qiymatlar.** API javobidagi parol, token va kalitlar modelga boradigan nusxada `[hidden]` bilan
   almashtiriladi (`maskSecrets`), foydalanuvchiga esa toʻliq koʻrsatiladi (`ai_actions.display`). `reveal: true` har doim
-  tasdiq soʻraydi; `[hidden]`ni qiymat sifatida qaytarib yozish rad etiladi.
+  tasdiq soʻraydi; `[hidden]`ni qiymat sifatida qaytarib yozish rad etiladi. Buyruq chiqishi, fayl, qidiruv va loglar
+  ham shunday (`ai/secrets.ts`): qiymat koʻrinishiga (shaxsiy kalit, parol hash’i, maʼlum token shakllari), yonidagi
+  nomga (`DB_PASSWORD=…`) va panel saqlaydigan sirlarga qarab yashiriladi. Butunlay sir boʻlgan fayllar
+  (`/etc/shadow`, SSH kalitlari, `/run/secrets`) va chiqishni kodlaydigan buyruqlar (`base64`, `xxd`, `od`) `reveal`siz
+  bajarilmaydi. `read` darajasidagi MCP ulanishi `reveal`ni umuman ishlata olmaydi. Chegarasi: panel bilmaydigan qiymat
+  nomisiz chiqarilsa (`cut -d= -f2`), u tanilmaydi.
 - **Biriktirmalar.** Fayl turi nomga emas, baytlarga qarab aniqlanadi (`uploadedMime`): surat boʻlmagan `.png` yoki PDF
   boʻlmagan `.pdf` modelga surat yoki hujjat sifatida berilmaydi. Suratlar (PNG, JPEG, GIF, WebP; 4,5 MB gacha) surat
   boʻlagi, PDF `document` boʻlagi sifatida ketadi (Claude: `document`, OpenAI: `file`; boshqa endpointlarga “PDF bor, lekin
@@ -674,6 +679,7 @@ Oʻnta til (`packages/shared/src/constants.ts`: `LOCALES`, `LOCALE_INFO` — oʻ
 | SSH | Har bir server uchun alohida kalit (panel yaratgan ed25519 yoki operator bergan, parolsiz holga keltirilgan), shifrlangan; parol faqat bitta sessiyada kalitni `authorized_keys` ga yozish uchun ishlatiladi, `SSH_ASKPASS` orqali uzatiladi va hech qayerda saqlanmaydi; host key TOFU + fingerprint saqlanadi |
 | HTTP | CSP, HSTS (HTTPS'da), `frame-ancestors 'none'`, `nosniff` |
 | Terminal | Upgrade'dan oldin sessiya + `Origin` + `developer` roli; konteyner server tomonida tanlanadi; audit, sessiya cheklovi, harakatsizlik taymauti |
+| Yuklangan arxiv | Yoʻllar tekshiriladi, symlink va `.git` ochilmaydi: git sozlamasi panel serverida dastur ishga tushira oladi |
 | Compose | Host darajasidagi imkoniyatlar faqat admin ruxsati bilan; 80/443 taqiqlangan; konteynerlar label orqali ajratiladi |
 | Domen yo'llari | Begona jamoa hostiga yo'l qo'shib bo'lmaydi (host bitta jamoaga tegishli) |
 | S3 | Kalitlar shifrlanadi; manzil saqlanishidan oldin yozib/o'chirib tekshiriladi; SigV4 AWS namunasi bilan tekshirilgan |

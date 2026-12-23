@@ -89,9 +89,9 @@ export const MCP_TOOLS: readonly McpToolDef[] = [
     reach: 'read',
     confirmable: true,
   },
-  { name: 'file_read', ai: 'file_read', title: 'Read a file', readOnly: true, reach: 'read', confirmable: false },
+  { name: 'file_read', ai: 'file_read', title: 'Read a file', readOnly: true, reach: 'read', confirmable: true },
   { name: 'file_list', ai: 'file_list', title: 'List a folder', readOnly: true, reach: 'read', confirmable: false },
-  { name: 'file_search', ai: 'file_search', title: 'Search files', readOnly: true, reach: 'read', confirmable: false },
+  { name: 'file_search', ai: 'file_search', title: 'Search files', readOnly: true, reach: 'read', confirmable: true },
   { name: 'file_write', ai: 'file_write', title: 'Write a file', readOnly: false, destructive: true, idempotent: true, openWorld: false, reach: 'write', confirmable: true },
   { name: 'file_edit', ai: 'file_edit', title: 'Edit a file', readOnly: false, destructive: true, openWorld: false, reach: 'write', confirmable: true },
   {

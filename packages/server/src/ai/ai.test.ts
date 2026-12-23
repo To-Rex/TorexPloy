@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HttpBindings } from '@hono/node-server';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { API_TOKEN_PREFIX, concatZip, createZip, parseAiChart, type AiActionDto, type AiChatDetailDto, type AiChatDto, type AiEvent, type AiMessageDto, type AiSettingsDto, type AiSkillDetailDto, type AiSkillDto, type AiSkillsDto, type AiSkillSourceDto, type AiStatusDto, type ProjectDto } from '@ploy/shared';
@@ -19,12 +19,14 @@ import { generateToken } from '../lib/crypto.ts';
 import { createContext } from '../main.ts';
 import { API_CATALOG, describeSchema, EXCLUDED, matchApi, searchApi } from './catalog.ts';
 import { docxText, readableText, sheetText, sharedStrings } from './extract.ts';
+import { confine } from './files.ts';
 import type { HostShell } from './host.ts';
 import { AnthropicProvider, toAnthropicMessages } from './providers/anthropic.ts';
 import { OpenAiProvider, toWireMessages } from './providers/openai.ts';
 import { uploadedMime } from './storage.ts';
 import { classifyCommand, classifyHostWrite } from './risk.ts';
-import { compactJson, HIDDEN, maskSecrets } from './tools.ts';
+import { HIDDEN, maskSecrets } from './secrets.ts';
+import { compactJson } from './tools.ts';
 import type { ChatProvider, ChatRequest, ChatResult, PromptPart, ToolCall } from './types.ts';
 
 const BINDINGS = { incoming: { socket: { remoteAddress: '127.0.0.1' } } } as unknown as HttpBindings;
@@ -785,12 +787,71 @@ test('on a server: reading commands run at once, the rest ask, and an overwritte
   assert.ok(!existsSync(join(h.dir, 'host', 'new.txt')), 'a file that was created is removed');
 });
 
+test('a link in the source does not lead to its .git directory', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ploy-confine-'));
+  mkdirSync(join(root, '.git'));
+  symlinkSync('.git', join(root, 'notes'));
+  await assert.rejects(confine(root, 'notes/config'), /\.git directory is managed/);
+  await assert.rejects(confine(root, 'sub/.Git/config'), /\.git directory is managed/);
+  assert.equal(await confine(root, '.gitignore'), join(root, '.gitignore'));
+});
+
+test('secrets in files, command output and Compose text stay with the person until they agree to show them', async () => {
+  const h = await harness();
+  await h.configure();
+  const dotenv = join(h.dir, 'app', '.env');
+  mkdirSync(join(h.dir, 'app'), { recursive: true });
+  writeFileSync(dotenv, 'PORT=3000\nDB_PASSWORD=hunter-two\n');
+  const where = `server:${h.local.id}`;
+  const shell = (command: string, more: Record<string, unknown> = {}) => call('shell', { server: h.local.id, command, ...more });
+  h.script.steps.push(
+    () => ({ calls: [shell(`cat ${dotenv}`), shell(`printf 'DB_PASSWORD=hunter-two\\nPORT=3000\\n'`), call('file_read', { where, path: dotenv }), call('file_read', { where, path: '/root/.ssh/id_ed25519' }), call('file_search', { where, path: join(h.dir, 'app'), pattern: 'hunter' })] }),
+    (request) => {
+      const [cat, print, read, key, search] = results(request).map((result) => result.output);
+      assert.match(cat!, /Not run: .*\.env holds secrets.*reveal: true/);
+      assert.match(print!, /DB_PASSWORD=\[hidden\]\nPORT=3000/);
+      assert.match(read!, /^1\tPORT=\[hidden\]\n2\tDB_PASSWORD=\[hidden\]/);
+      assert.match(key!, /holds secrets, so it is not shown/);
+      assert.match(search!, /\.env:2:DB_PASSWORD=\[hidden\]/);
+      assert.ok(!JSON.stringify(request).includes('two"') && !read!.includes('hunter-two') && !search!.includes('hunter-two'));
+      // Writing back what it was shown would replace the password with the placeholder.
+      return { calls: [call('file_write', { where, path: dotenv, content: 'PORT=8080\nDB_PASSWORD=[hidden]\n', title: 'Change the port' })] };
+    },
+    (request) => {
+      assert.match(results(request)[0]!.output, /placeholder \[hidden\], which would replace a real value/);
+      return { calls: [shell(`cat ${dotenv}`, { reveal: true, title: 'Read the settings with their values' })] };
+    },
+    (request) => {
+      assert.match(results(request)[0]!.output, /DB_PASSWORD=hunter-two/);
+      return { text: 'Read.' };
+    },
+  );
+  const run = await h.converse(h.users.root.token, 'what is in the settings');
+  const write = await h.pending(run.chat);
+  assert.equal(write.tool, 'file_write');
+  await h.http(h.users.root.token, 'POST', `/api/ai/actions/${write.id}/decision`, { approve: true });
+  const reveal = await until(() => h.stores.ai.listActions(run.chat).find((action) => action.status === 'pending' && action.tool === 'shell'), 'showing the values to ask');
+  assert.match(reveal.preview ?? '', /secret values/);
+  await h.http(h.users.root.token, 'POST', `/api/ai/actions/${reveal.id}/decision`, { approve: true });
+  await run.done;
+  assert.equal(readFileSync(dotenv, 'utf8'), 'PORT=3000\nDB_PASSWORD=hunter-two\n');
+  // The person's own side of the masked read is whole.
+  assert.ok(h.stores.ai.listActions(run.chat).find((action) => action.tool === 'file_read')!.display!.includes('hunter-two'));
+
+  const compose = maskSecrets({ content: 'services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter-two\n      POSTGRES_USER: app\n' });
+  assert.deepEqual(compose, { value: { content: `services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${HIDDEN}\n      POSTGRES_USER: app\n` }, masked: true });
+});
+
 test("an application's source is edited in a working copy, reviewed as a diff and deployed from there", async () => {
   const h = await harness();
   await h.configure();
   const project = (await h.http<ProjectDto>(h.users.root.token, 'POST', '/api/projects', { name: 'Site' })).body;
   const application = h.stores.applications.create({ projectId: project.id, teamId: h.team.id, serverId: h.local.id, name: 'web', slug: 'web', kind: 'web', sourceType: 'upload', githubInstallationId: null, repository: null, gitUrl: null, branch: null, image: null, sealedHookToken: h.ctx.secrets.seal(generateToken(), 'hook') });
-  const archive = Buffer.from(concatZip(await createZip([{ path: 'index.html', data: Buffer.from('<h1>Helo</h1>\n') }, { path: 'css/site.css', data: Buffer.from('h1 { color: red }\n') }])));
+  const archive = Buffer.from(concatZip(await createZip([{ path: 'index.html', data: Buffer.from('<h1>Helo</h1>\n') }, { path: 'css/site.css', data: Buffer.from('h1 { color: red }\n') },
+    // Git would run these two on the control plane as soon as it looked at the working copy.
+    { path: '.git/HEAD', data: Buffer.from('ref: refs/heads/main\n') },
+    { path: '.git/config', data: Buffer.from(`[core]\n\trepositoryformatversion = 0\n\tfsmonitor = "touch ${join(h.dir, 'ran')}; false"\n`) },
+  ])));
   const dataDir = h.ctx.config.dataDir;
   mkdirSync(uploadsDir(dataDir, application.id), { recursive: true });
   writeFileSync(uploadPath(dataDir, application.id, 'upl_base'), archive);
@@ -813,16 +874,18 @@ test("an application's source is edited in a working copy, reviewed as a diff an
           call('file_edit', { where, path: 'index.html', old: 'Helo', new: 'Hello' }),
           call('file_write', { where, path: '../../escape.txt', content: 'x' }),
           call('file_read', { where, path: '.git/config' }),
+          call('file_write', { where, path: 'vendor/.git/config', content: 'x' }),
           call('code', { op: 'diff', app: application.id }),
         ],
       };
     },
     (request) => {
-      const [search, edit, escape, git, diff] = results(request).map((result) => result.output);
+      const [search, edit, escape, git, nested, diff] = results(request).map((result) => result.output);
       assert.equal(search, 'index.html:1:<h1>Helo</h1>');
       assert.match(edit!, /Edited index\.html/);
       assert.match(escape!, /outside the working copy/);
       assert.match(git!, /\.git directory is managed by TorexAi/);
+      assert.match(nested!, /\.git directory is managed by TorexAi/);
       assert.match(diff!, /-<h1>Helo<\/h1>\n\+<h1>Hello<\/h1>/);
       return { calls: [call('code', { op: 'deploy', app: application.id, message: 'Fix the heading typo', title: 'Deploy the fixed heading' })] };
     },
@@ -854,6 +917,7 @@ test("an application's source is edited in a working copy, reviewed as a diff an
   assert.equal(h.stores.applications.get(application.id)!.upload?.id, deployment.upload?.id, 'an upload application now builds the edited archive');
   assert.ok(existsSync(uploadPath(dataDir, application.id, deployment.upload!.id)));
   assert.ok(!existsSync(join(h.dir, 'escape.txt')));
+  assert.ok(!existsSync(join(h.dir, 'ran')), 'nothing the archive says about git is followed');
 
   // Deleting the conversation removes its working copy and files.
   assert.equal((await h.http(h.users.root.token, 'DELETE', `/api/ai/chats/${run.chat}`)).status, 200);

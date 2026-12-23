@@ -36,6 +36,11 @@ export class EnvStore {
       .map((row) => ({ key: str(row.key), value: this.secrets.open(str(row.value), 'env') }));
   }
 
+  /** Every variable of every project and application: what must not be shown to a model unasked. */
+  everything(): { key: string; value: string }[] {
+    return this.db.all('SELECT key, value FROM env_vars').map((row) => ({ key: str(row.key), value: this.secrets.open(str(row.value), 'env') }));
+  }
+
   /** Latest change to the set, for the editor's "last updated" hint. */
   updatedAt(owner: EnvOwner): string | null {
     const [clause, id] = this.where(owner);
