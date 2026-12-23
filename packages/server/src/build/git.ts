@@ -98,6 +98,8 @@ async function git(args: string[], cwd: string | undefined, request: CheckoutReq
 }
 
 export async function checkout(request: CheckoutRequest): Promise<CommitInfo> {
+  // A commit id reaches git as a bare argument: anything but hex could be read as an option (`--upload-pack=…`).
+  if (request.commitSha && !/^[0-9a-f]{7,64}$/i.test(request.commitSha)) throw new AppError('git_error', 'The commit id is not valid');
   await rm(request.workDir, { recursive: true, force: true });
   await mkdir(request.workDir, { recursive: true, mode: 0o700 });
 

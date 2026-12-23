@@ -103,3 +103,21 @@ test('mergeDotenv updates the text and keeps what else it says', () => {
   assert.deepEqual(parseDotenv(reordered).variables.map((variable) => variable.key), ['A', 'B']);
   assert.equal(sameVariables([{ key: 'A', value: '1' }], [{ key: 'A', value: '2' }]), false);
 });
+
+test('hostile text is read in time that grows with its length, not with its square', () => {
+  // Each of these took seconds at 80 000 characters (and minutes at the 400 000 the API accepts) before the patterns were tightened.
+  const blanks = ' '.repeat(400_000);
+  const started = performance.now();
+  assert.deepEqual(parseDotenv(`A=x${blanks}y`).variables, [{ key: 'A', value: `x${blanks}y` }]);
+  assert.equal(parseDotenv(`A=${blanks}x\u2028y`).badLine, 1);
+  assert.equal(parseDotenv(`!=${blanks}x\u2028y`).badLine, 1);
+  assert.equal(mergeDotenv(`A=x${blanks}y`, [{ key: 'A', value: 'z' }]), 'A=z');
+  assert.ok(performance.now() - started < 2_000, `took ${Math.round(performance.now() - started)} ms`);
+  // What the tightened patterns still read as before.
+  assert.deepEqual(parseDotenv('A=   spaced   # why\nB=\nexport C =  x#y  #z\nD=a # b # c').variables, [
+    { key: 'A', value: 'spaced' },
+    { key: 'B', value: '' },
+    { key: 'C', value: 'x#y' },
+    { key: 'D', value: 'a' },
+  ]);
+});

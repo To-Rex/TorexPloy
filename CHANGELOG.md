@@ -4,6 +4,20 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.4] - 2026-12-23
+
+### Tuzatildi
+- **Xavfsizlik.** TorexAi va MCP buyruqlarini “oʻqish / oʻzgartirish / xavfli” deb ajratadigan tekshiruv qayta yozildi. Avval qoʻshtirnoqlar, buyruq ichiga yashirilgan buyruq yoki oʻqish dasturining yozadigan bayrogʻi orqali fayl yozadigan yoki dastur ishga tushiradigan buyruq “oʻqish” deb oʻtib ketishi mumkin edi: faqat oʻqish huquqi berilgan MCP ulanishi serverda buyruq bajara olardi, suhbatda esa bunday buyruq tasdiqsiz ishlardi. Endi buyruq shell oʻqiydigandek soʻzlarga ajratiladi va har bir dastur uchun faqat ruxsat etilgan shakllar oʻtadi. MCP ulanishlaringiz boʻlsa, yangilashni kechiktirmang.
+- **Xavfsizlik.** Tizimga kirgan foydalanuvchi bitta soʻrov bilan panelni muzlatib qoʻya olardi: volume ulanadigan yoʻl (30 belgili satr bir necha soniya, uzunrogʻi tugamas edi) va `.env` matni (uzun boʻshliqlar qatori) sekin tekshirilardi. Ikkalasi endi matn uzunligiga mos vaqtda tekshiriladi.
+- Git commit identifikatori git’ga uzatilishidan oldin tekshiriladi: faqat oʻn oltilik raqamlar qabul qilinadi.
+- Ikki yoki undan ortiq server ulangan panelda ilovalar va maʼlumotlar bazalarining CPU va tarmoq grafiklari doim nol koʻrsatardi.
+- Grafiklar oraliqqa mos oʻrtacha nuqtalar oʻrniga har bir 15 soniyalik oʻlchovni qaytarardi (7 kunlik grafikda 40 000 tagacha nuqta); endi har oraliq uchun taxminan 120 nuqta.
+- Eski metrikalarni soatlik tozalash butun jadvalni oʻqib chiqardi va katta bazada panelni toʻxtatib qoʻyardi (50 server va bir haftalik maʼlumotda 40 soniyagacha); endi bir soniyadan kam.
+
+### Oʻzgardi
+- Serverlar holati va metrikalari bir vaqtning oʻzida 8 tagacha serverdan olinadi: sekin yoki javob bermayotgan server qolganlarini kutdirmaydi. 50 serverli sinovda metrika yigʻish 10 soniyadan 1,4 soniyaga, uchta server javob bermaganda holat tekshiruvi 17 soniyadan 5 soniyaga tushdi.
+- GitHub’da CodeQL kod tekshiruvi yoqildi (har push va har hafta).
+
 ## [0.13.3] - 2026-12-18
 
 ### Qoʻshildi

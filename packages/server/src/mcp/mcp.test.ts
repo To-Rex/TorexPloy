@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HttpBindings } from '@hono/node-server';
@@ -118,7 +118,7 @@ async function harness() {
     return { status: response.status, body: parsed as T, headers: response.headers };
   };
 
-  return { ctx, stores, app, local, team, users, raw, legacy, modern, call, text, http };
+  return { ctx, dir, stores, app, local, team, users, raw, legacy, modern, call, text, http };
 }
 
 test('without a token the endpoint says how to sign in, and the OAuth metadata describes this panel', async () => {
@@ -336,6 +336,39 @@ test('what a step may do depends on the reach of the connection, and destroying 
   assert.ok(entry !== undefined);
   // The steps are not conversations: they never show among TorexAi's.
   assert.equal(h.stores.ai.listChats(h.users.developer.id, h.team.id, undefined).length, 0);
+});
+
+test('a read-only connection cannot make a "reading" command write or run anything', async () => {
+  const h = await harness();
+  const reader = h.users.root.token('read', 'Viewer app');
+  const mark = join(h.dir, 'written');
+  // Each of these is a program that reads, spelled so that it writes the marker. Here they would really run.
+  const tricks = [
+    `awk 'BEGIN{system("touch ${mark}")}'`,
+    `echo "$(touch ${mark})"`,
+    `echo "it's" > ${mark} "it's"`,
+    `sort -ro ${mark} /etc/hosts`,
+    `uniq /etc/hosts ${mark}`,
+    `sed -n 'w ${mark}' /etc/hosts`,
+    `cat /etc/hosts >&${mark}`,
+  ];
+  for (const command of tricks) {
+    const answer = await h.call(reader, 'shell', { server: h.local.id, command });
+    assert.match(h.text(answer.body), /Not run: this connection can only read/, command);
+    assert.equal(existsSync(mark), false, command);
+  }
+  // What only reads still runs for it.
+  assert.match(h.text((await h.call(reader, 'shell', { server: h.local.id, command: 'echo reading | cat' })).body), /reading/);
+
+  // A connection that may change but not destroy: quotes do not get a destructive command past that.
+  const writer = h.users.root.token('write', 'Writer app');
+  const kept = join(h.dir, 'kept');
+  mkdirSync(kept);
+  for (const command of [`"rm" -rf ${kept}`, `r''m -rf ${kept}`, `rm "-rf" ${kept}`]) {
+    const answer = await h.call(writer, 'shell', { server: h.local.id, command, confirm: true });
+    assert.match(h.text(answer.body), /may change things but not delete or destroy them/, command);
+    assert.equal(existsSync(kept), true, command);
+  }
 });
 
 test('a call that takes a while is answered as a stream, with progress for clients that asked for it', async () => {

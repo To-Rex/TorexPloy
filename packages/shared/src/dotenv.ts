@@ -15,7 +15,9 @@ export interface DotenvVariable {
   value: string;
 }
 
-const ASSIGNMENT_RE = /^(export\s+)?([^=\s]+)\s*=\s*(.*)$/;
+// The value starts at its first character that is not a blank, so the blanks before it can be read one way only
+// (a pattern that leaves that open takes quadratic time on a long run of blanks).
+const ASSIGNMENT_RE = /^(export\s+)?([^=\s]+)\s*=\s*(|\S.*)$/;
 /** A comment that would be a variable without its `#`. */
 const DISABLED_RE = /^#\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/;
 const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
@@ -45,7 +47,8 @@ function readValue(source: string): string {
       return quote === '"' ? inner.replace(/\\(.)/g, (whole, char: string) => ESCAPES[char] ?? whole) : inner;
     }
   }
-  return source.replace(/\s+#.*$/, '');
+  // The lookbehind starts the match at the beginning of a run of blanks only: without it a long run is rescanned from every blank in it.
+  return source.replace(/(?<!\s)\s+#.*$/, '');
 }
 
 /** How a value is written so that reading it back gives the same value. */

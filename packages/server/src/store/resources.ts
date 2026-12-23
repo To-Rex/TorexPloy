@@ -1297,11 +1297,14 @@ export class MetricStore {
     });
   }
 
-  /** Bucketed averages; rates (rx/tx) are bytes per second averaged over each bucket. */
+  /**
+   * Bucketed averages; rates (rx/tx) are bytes per second averaged over each bucket.
+   * The bucket size is cast: a JS number arrives as REAL, and a REAL divisor would make no buckets at all.
+   */
   hostSeries(serverId: string, sinceMs: number, bucketMs: number) {
     return this.db
       .all(
-        `SELECT (t / ?) * ? AS bucket, AVG(cpu) AS cpu, AVG(mem_used) AS mem_used, MAX(mem_total) AS mem_total,
+        `SELECT (t / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS bucket, AVG(cpu) AS cpu, AVG(mem_used) AS mem_used, MAX(mem_total) AS mem_total,
                 AVG(disk_used) AS disk_used, MAX(disk_total) AS disk_total, AVG(load1) AS load1
            FROM metrics_host WHERE server_id = ? AND t >= ? GROUP BY bucket ORDER BY bucket`,
         bucketMs,
@@ -1323,7 +1326,7 @@ export class MetricStore {
   appSeries(ownerId: string, sinceMs: number, bucketMs: number) {
     return this.db
       .all(
-        `SELECT (t / ?) * ? AS bucket, AVG(cpu) AS cpu, AVG(mem) AS mem, MAX(mem_limit) AS mem_limit, AVG(rx) AS rx, AVG(tx) AS tx
+        `SELECT (t / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS bucket, AVG(cpu) AS cpu, AVG(mem) AS mem, MAX(mem_limit) AS mem_limit, AVG(rx) AS rx, AVG(tx) AS tx
            FROM metrics_app WHERE owner_id = ? AND t >= ? GROUP BY bucket ORDER BY bucket`,
         bucketMs,
         bucketMs,
@@ -1355,11 +1358,23 @@ export class MetricStore {
     };
   }
 
+  /**
+   * Both tables are keyed by owner, then time. `WHERE t < ?` alone reads every row (half a minute of a blocked
+   * process once a week of fifty servers is stored), so the owners are listed by hopping along the key, and each
+   * one's old rows are then a single range of it.
+   */
   prune(beforeMs: number): number {
-    return (
-      this.db.run('DELETE FROM metrics_host WHERE t < ?', beforeMs).changes +
-      this.db.run('DELETE FROM metrics_app WHERE t < ?', beforeMs).changes
-    );
+    const sweep = (table: 'metrics_host' | 'metrics_app', owner: 'server_id' | 'owner_id'): number =>
+      this.db.run(
+        `WITH RECURSIVE owners(id) AS (
+           SELECT MIN(${owner}) FROM ${table}
+           UNION ALL
+           SELECT (SELECT MIN(${owner}) FROM ${table} WHERE ${owner} > owners.id) FROM owners WHERE owners.id IS NOT NULL
+         )
+         DELETE FROM ${table} WHERE ${owner} IN (SELECT id FROM owners WHERE id IS NOT NULL) AND t < ?`,
+        beforeMs,
+      ).changes;
+    return sweep('metrics_host', 'server_id') + sweep('metrics_app', 'owner_id');
   }
 
   deleteOwner(ownerId: string): void {

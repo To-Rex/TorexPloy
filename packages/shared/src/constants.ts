@@ -233,7 +233,7 @@ export const BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._\/-]{1,
 export const IMAGE_RE = /^(?:[a-z0-9.-]+(?::[0-9]+)?\/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$/;
 
 /** Absolute container path for a volume mount. */
-export const MOUNT_PATH_RE = /^\/(?:[A-Za-z0-9._-]+\/?)*$/;
+export const MOUNT_PATH_RE = /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]*$/;
 
 /** Prefix shown before API tokens so leaked ones are recognizable by secret scanners. */
 export const API_TOKEN_PREFIX = 'ploy_';

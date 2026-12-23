@@ -11,6 +11,7 @@ import type { Context } from '../context.ts';
 import { cpuPercent, memoryUsage, networkTotals, type StatsSample } from '../docker/client.ts';
 import { LABEL_APP, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE } from '../docker/naming.ts';
 import { errorMessage } from '../lib/errors.ts';
+import { eachLimit } from '../lib/pool.ts';
 import type { AppSample } from '../store/index.ts';
 
 interface Previous {
@@ -21,22 +22,26 @@ interface Previous {
 }
 
 const STATS_CONCURRENCY = 6;
+/** Servers sampled at once: one slow server must not make the others miss the 15-second sample. */
+const SERVER_CONCURRENCY = 8;
 
 export class MetricsCollector {
   private readonly ctx: Context;
-  private readonly previous = new Map<string, Previous>();
+  /** The last sample of every container, per server. */
+  private readonly previous = new Map<string, Map<string, Previous>>();
 
   constructor(ctx: Context) {
     this.ctx = ctx;
   }
 
   async collect(): Promise<void> {
-    for (const server of this.ctx.stores.servers.listAll()) {
-      if (server.status !== 'ready') continue;
-      await this.collectServer(server.id).catch((error) =>
+    const ready = this.ctx.stores.servers.listAll().filter((server) => server.status === 'ready');
+    for (const id of this.previous.keys()) if (!ready.some((server) => server.id === id)) this.previous.delete(id);
+    await eachLimit(ready, SERVER_CONCURRENCY, (server) =>
+      this.collectServer(server.id).catch((error) =>
         this.ctx.logger.debug('Metrics collection failed', { serverId: server.id, error: errorMessage(error) }),
-      );
-    }
+      ),
+    );
   }
 
   private async collectServer(serverId: string): Promise<void> {
@@ -62,34 +67,36 @@ export class MetricsCollector {
     const docker = await this.ctx.connections.docker(serverId);
     const containers = await docker.listContainers({ label: [`${LABEL_MANAGED}=true`], status: ['running'] }, false);
     const totals = new Map<string, AppSample>();
-    const seen = new Set<string>();
+    const before = this.previous.get(serverId) ?? new Map<string, Previous>();
+    // A running container whose sample fails this time keeps its last one; a container that is gone is forgotten.
+    const after = new Map<string, Previous>();
+    for (const container of containers) {
+      const kept = before.get(container.Id);
+      if (kept !== undefined) after.set(container.Id, kept);
+    }
 
-    const queue = containers.filter((container) => container.Labels[LABEL_ROLE] === 'app' || container.Labels[LABEL_ROLE] === 'service');
-    const work = async (): Promise<void> => {
-      for (let container = queue.shift(); container !== undefined; container = queue.shift()) {
-        const owner = container.Labels[LABEL_ROLE] === 'app' ? container.Labels[LABEL_APP] : container.Labels[LABEL_SERVICE];
-        if (owner === undefined) continue;
-        const sample = await docker.containerStats(container.Id).catch(() => null);
-        if (sample === null || sample.cpu_stats === undefined) continue;
-        seen.add(container.Id);
-        const net = networkTotals(sample);
-        const previous = this.previous.get(container.Id);
-        this.previous.set(container.Id, { sample, at: now, rx: net.rx, tx: net.tx });
-        const seconds = previous === undefined ? 0 : (now - previous.at) / 1000;
-        const total = totals.get(owner) ?? { ownerId: owner, t: now, cpu: 0, mem: 0, memLimit: 0, rx: 0, tx: 0 };
-        total.cpu += previous === undefined ? 0 : cpuPercent(previous.sample, sample);
-        total.mem += memoryUsage(sample);
-        total.memLimit += sample.memory_stats.limit ?? 0;
-        if (previous !== undefined && seconds > 0) {
-          total.rx += Math.max(0, (net.rx - previous.rx) / seconds);
-          total.tx += Math.max(0, (net.tx - previous.tx) / seconds);
-        }
-        totals.set(owner, total);
+    const sampled = containers.filter((container) => container.Labels[LABEL_ROLE] === 'app' || container.Labels[LABEL_ROLE] === 'service');
+    await eachLimit(sampled, STATS_CONCURRENCY, async (container) => {
+      const owner = container.Labels[LABEL_ROLE] === 'app' ? container.Labels[LABEL_APP] : container.Labels[LABEL_SERVICE];
+      if (owner === undefined) return;
+      const sample = await docker.containerStats(container.Id).catch(() => null);
+      if (sample === null || sample.cpu_stats === undefined) return;
+      const net = networkTotals(sample);
+      const previous = before.get(container.Id);
+      after.set(container.Id, { sample, at: now, rx: net.rx, tx: net.tx });
+      const seconds = previous === undefined ? 0 : (now - previous.at) / 1000;
+      const total = totals.get(owner) ?? { ownerId: owner, t: now, cpu: 0, mem: 0, memLimit: 0, rx: 0, tx: 0 };
+      total.cpu += previous === undefined ? 0 : cpuPercent(previous.sample, sample);
+      total.mem += memoryUsage(sample);
+      total.memLimit += sample.memory_stats.limit ?? 0;
+      if (previous !== undefined && seconds > 0) {
+        total.rx += Math.max(0, (net.rx - previous.rx) / seconds);
+        total.tx += Math.max(0, (net.tx - previous.tx) / seconds);
       }
-    };
-    await Promise.all(Array.from({ length: STATS_CONCURRENCY }, work));
+      totals.set(owner, total);
+    });
+    this.previous.set(serverId, after);
 
-    for (const id of this.previous.keys()) if (!seen.has(id) && !containers.some((container) => container.Id === id)) this.previous.delete(id);
     stores.metrics.insertApps(
       [...totals.values()].map((sample) => ({ ...sample, cpu: Math.round(sample.cpu * 10) / 10, rx: Math.round(sample.rx), tx: Math.round(sample.tx) })),
     );

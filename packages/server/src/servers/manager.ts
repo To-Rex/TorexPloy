@@ -15,10 +15,12 @@ import { DockerUnavailableError } from '../docker/client.ts';
 import { LABEL_MANAGED, PLATFORM_NETWORK } from '../docker/naming.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { newId } from '../lib/ids.ts';
+import { eachLimit } from '../lib/pool.ts';
 import { cpuBusyPercent, parseRemoteProbe, readLocalHost, REMOTE_PROBE, type CpuTimes, type HostReading } from '../metrics/host.ts';
 import type { ServerRecord } from '../store/servers.ts';
 import { describeSshFailure, generateKeyPair, importPrivateKey, SshError, SshKeyError, SshSession, sshFailureReason, type SshTarget } from './ssh.ts';
 
+const REFRESH_CONCURRENCY = 8;
 const PUBLIC_IP_ENDPOINTS = ['https://api.ipify.org', 'https://ifconfig.me/ip', 'https://icanhazip.com'];
 
 export class ServerManager {
@@ -268,9 +270,10 @@ export class ServerManager {
 
   /** Periodic liveness: a ready server that stops answering goes offline, and comes back by itself. */
   async refresh(): Promise<void> {
-    for (const server of this.ctx.stores.servers.listAll()) {
-      if (server.status === 'pending' || server.status === 'connecting') continue;
-      if (server.status === 'error' && server.hostKey === null && server.kind === 'ssh') continue;
+    // Several at once: a server that does not answer costs its whole ping timeout, and the others must not wait for it.
+    await eachLimit(this.ctx.stores.servers.listAll(), REFRESH_CONCURRENCY, async (server) => {
+      if (server.status === 'pending' || server.status === 'connecting') return;
+      if (server.status === 'error' && server.hostKey === null && server.kind === 'ssh') return;
       let alive = false;
       try {
         alive = await (await this.ctx.connections.docker(server.id)).ping();
@@ -291,7 +294,7 @@ export class ServerManager {
       } else if (alive) {
         this.ctx.stores.servers.setStatus(server.id, 'ready', null);
       }
-    }
+    });
   }
 
   async hostReading(server: ServerRecord): Promise<{ cpu: number; reading: HostReading } | null> {
