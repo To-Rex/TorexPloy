@@ -28,7 +28,7 @@
     "notices": "node scripts/third-party-notices.mjs"
   },
   "devDependencies": {
-    "@types/node": "^26.0.0",
-    "typescript": "^7.0.0"
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }
