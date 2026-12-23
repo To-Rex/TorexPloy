@@ -3,6 +3,7 @@
  * volumes, database services and their links, cron jobs, backups, GitHub
  * installations and metric samples.
  */
+import { setImmediate } from 'node:timers/promises';
 import { mergeDotenv, parseDotenv, sameVariables, type BackupStatus, type CronRunStatus, type DnsStatus, type ServiceStatus, type ServiceType, type TlsStatus } from '@ploy/shared';
 import type { Database } from '../db/database.ts';
 import { newId, nowIso } from '../lib/ids.ts';
@@ -1262,6 +1263,15 @@ export interface AppSample {
   tx: number;
 }
 
+/** Older samples are kept as averages of this length. Every chart that reaches back that far has buckets that are a multiple of it. */
+export const METRIC_ROLLUP_MS = 12 * 60_000;
+
+/** The averages stand in the order of the table's columns. */
+const METRIC_TABLES = [
+  { table: 'metrics_host', owner: 'server_id', averages: 'ROUND(AVG(cpu), 1), CAST(AVG(mem_used) AS INTEGER), MAX(mem_total), CAST(AVG(disk_used) AS INTEGER), MAX(disk_total), ROUND(AVG(load1), 2)' },
+  { table: 'metrics_app', owner: 'owner_id', averages: 'ROUND(AVG(cpu), 1), CAST(AVG(mem) AS INTEGER), MAX(mem_limit), CAST(AVG(rx) AS INTEGER), CAST(AVG(tx) AS INTEGER)' },
+] as const;
+
 export class MetricStore {
   private readonly db: Database;
 
@@ -1364,22 +1374,37 @@ export class MetricStore {
   }
 
   /**
-   * Both tables are keyed by owner, then time. `WHERE t < ?` alone reads every row (half a minute of a blocked
-   * process once a week of fifty servers is stored), so the owners are listed by hopping along the key, and each
-   * one's old rows are then a single range of it.
+   * Drop samples older than `beforeMs`, and average those between `fromMs` and `rawUntilMs` into one row per
+   * {@link METRIC_ROLLUP_MS}, stamped with the start of its interval; doing it twice changes nothing.
+   *
+   * Both tables are keyed by owner, then time: `WHERE t < ?` alone reads every row, so owners are taken one by
+   * one along the key. SQLite works on the main thread, so it is done a day at a time with a pause for requests.
    */
-  prune(beforeMs: number): number {
-    const sweep = (table: 'metrics_host' | 'metrics_app', owner: 'server_id' | 'owner_id'): number =>
-      this.db.run(
-        `WITH RECURSIVE owners(id) AS (
-           SELECT MIN(${owner}) FROM ${table}
-           UNION ALL
-           SELECT (SELECT MIN(${owner}) FROM ${table} WHERE ${owner} > owners.id) FROM owners WHERE owners.id IS NOT NULL
-         )
-         DELETE FROM ${table} WHERE ${owner} IN (SELECT id FROM owners WHERE id IS NOT NULL) AND t < ?`,
-        beforeMs,
-      ).changes;
-    return sweep('metrics_host', 'server_id') + sweep('metrics_app', 'owner_id');
+  async compact(beforeMs: number, fromMs: number, rawUntilMs: number): Promise<void> {
+    const day = 24 * 3_600_000;
+    for (const { table, owner, averages } of METRIC_TABLES) {
+      const next = (after: string): string | null => this.db.scalar<string | null>(`SELECT MIN(${owner}) FROM ${table} WHERE ${owner} > ?`, after) ?? null;
+      for (let id = next(''); id !== null; id = next(id)) {
+        const oldest = Number(this.db.scalar(`SELECT MIN(t) FROM ${table} WHERE ${owner} = ?`, id) ?? Infinity);
+        for (let at = oldest; at < beforeMs; at += day) {
+          this.db.run(`DELETE FROM ${table} WHERE ${owner} = ? AND t < ?`, id, Math.min(at + day, beforeMs));
+          await setImmediate();
+        }
+        for (let at = Math.floor(Math.max(oldest, beforeMs, fromMs) / METRIC_ROLLUP_MS) * METRIC_ROLLUP_MS; at < rawUntilMs; at += day) {
+          const until = Math.min(at + day, rawUntilMs);
+          this.db.transaction(() => {
+            this.db.run(
+              `INSERT OR REPLACE INTO ${table} SELECT ${owner}, t / ${METRIC_ROLLUP_MS} * ${METRIC_ROLLUP_MS} AS bucket, ${averages} FROM ${table} WHERE ${owner} = ? AND t >= ? AND t < ? GROUP BY bucket`,
+              id,
+              at,
+              until,
+            );
+            this.db.run(`DELETE FROM ${table} WHERE ${owner} = ? AND t >= ? AND t < ? AND t % ${METRIC_ROLLUP_MS} <> 0`, id, at, until);
+          });
+          await setImmediate();
+        }
+      }
+    }
   }
 
   deleteOwner(ownerId: string): void {

@@ -4,6 +4,16 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.13.8] - 2026-12-23
+
+### Oʻzgardi
+- Metrikalar bazani ancha sekin toʻldiradi: 7 soatdan eski oʻlchovlar 12 daqiqalik oʻrtachaga aylantiriladi, grafiklar esa oʻzgarmaydi. 50 server va 500 ilovali sinovda ikki kunlik maʼlumot 520 MB oʻrniga 78 MB joy oldi; saqlash muddati qancha uzun boʻlsa, foyda shuncha katta. Birinchi yangilanishdan keyin baza fayli kichraymaydi, lekin boʻshagan joy qayta ishlatiladi va fayl oʻsishdan toʻxtaydi.
+- Eski metrikalarni tozalash kichik boʻlaklarda bajariladi: panel bir kunlik maʼlumotni birdan oʻchirayotganda taxminan 5 soniyaga toʻxtab qolardi, endi eng uzun toʻxtash 30 millisekund.
+
+### Tuzatildi
+- Boshqa serverdan koʻchirilgan loyihada branch nomi yoki repozitoriy manzili `-` bilan boshlansa, u git’ga bayroq sifatida yetib borishi mumkin edi; endi rad etiladi.
+- CodeQL topgan mayda kamchiliklar: Telegram xabaridagi havolada qoʻshtirnoq, bucket qoʻllanmasi jadvalidagi teskari chiziq, SQL konsolidagi alias qidiruvi, GitLab manzili havolasi.
+
 ## [0.13.7] - 2026-12-23
 
 ### Tuzatildi

@@ -7,12 +7,13 @@
  * from consecutive cumulative counters, which is why the Engine API's
  * `one-shot` mode (no built-in 1s wait) is enough.
  */
+import { METRIC_RANGE_WINDOWS } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { cpuPercent, memoryUsage, networkTotals, type StatsSample } from '../docker/client.ts';
 import { LABEL_APP, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE } from '../docker/naming.ts';
 import { errorMessage } from '../lib/errors.ts';
 import { eachLimit } from '../lib/pool.ts';
-import type { AppSample } from '../store/index.ts';
+import { METRIC_ROLLUP_MS, type AppSample } from '../store/resources.ts';
 
 interface Previous {
   sample: StatsSample;
@@ -22,6 +23,12 @@ interface Previous {
 }
 
 const STATS_CONCURRENCY = 6;
+/** The 6-hour chart is the longest one finer than the averages. */
+export const RAW_MS = 7 * 3_600_000;
+/** The averages end where a bucket of the 7-day chart does: one holding both kinds of row would lean towards the raw ones. */
+const WIDEST_BUCKET_MS = METRIC_RANGE_WINDOWS['7d'].bucketSec * 1000;
+/** How far the averages reach, so an hourly pass touches an hour and not the whole history. */
+const ROLLED_KEY = 'metrics.rolled_until';
 /** Servers sampled at once: one slow server must not make the others miss the 15-second sample. */
 const SERVER_CONCURRENCY = 8;
 
@@ -102,8 +109,12 @@ export class MetricsCollector {
     );
   }
 
-  prune(): number {
-    const days = this.ctx.stores.settings.platform().metricsRetentionDays;
-    return this.ctx.stores.metrics.prune(Date.now() - days * 24 * 3_600_000);
+  /** Every 15-second sample is kept as long as a chart shows them one by one; then averages, until the retention set by the administrator. */
+  async prune(now = Date.now()): Promise<void> {
+    const { settings, metrics } = this.ctx.stores;
+    const align = (time: number, step: number): number => Math.floor(time / step) * step;
+    const rawUntil = align(now - RAW_MS, WIDEST_BUCKET_MS);
+    await metrics.compact(align(now - settings.platform().metricsRetentionDays * 24 * 3_600_000, METRIC_ROLLUP_MS), Number(settings.getRaw(ROLLED_KEY) ?? 0), rawUntil);
+    settings.setRaw(ROLLED_KEY, String(rawUntil));
   }
 }

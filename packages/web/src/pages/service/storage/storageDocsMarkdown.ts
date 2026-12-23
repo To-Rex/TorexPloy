@@ -32,7 +32,7 @@ function fence(code: string, language = ''): string {
 }
 
 function table(head: string[], rows: string[][]): string {
-  const cell = (value: string) => value.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const cell = (value: string) => value.replace(/[\\|]/g, '\\$&').replace(/\n/g, ' ');
   return [`| ${head.map(cell).join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...rows.map((row) => `| ${row.map(cell).join(' | ')} |`)].join('\n');
 }
 

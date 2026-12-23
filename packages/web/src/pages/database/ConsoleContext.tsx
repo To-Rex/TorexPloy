@@ -142,7 +142,7 @@ export function ConsoleProvider({ service, overview, database, setDatabase, tree
       }
       if (qualifier !== null) {
         // users.<col>, or alias.<col> for "FROM users u", or schema.<table>.
-        const alias = new RegExp(`\\b((?:"[^"]+"|[\\w$]+)(?:\\.(?:"[^"]+"|[\\w$]+))?)\\s+(?:as\\s+)?${qualifier.replace(/\$/g, '\\$')}\\b`, 'i').exec(text);
+        const alias = new RegExp(`\\b((?:"[^"]+"|[\\w$]+)(?:\\.(?:"[^"]+"|[\\w$]+))?)\\s+(?:as\\s+)?${qualifier.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\b`, 'i').exec(text);
         const name = alias === null ? qualifier : unquote(alias[1]!.split('.').at(-1)!);
         const found = resolve(name, null);
         const table = found === undefined ? undefined : tableOf(dialect === 'postgres' ? found.schema : null, found.object.name);

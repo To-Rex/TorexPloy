@@ -25,7 +25,8 @@ type Kind = 'gitlab' | 'bitbucket';
 /** Where to make a token, filled in as far as the host allows. */
 function tokenPage(kind: Kind, baseUrl: string): string {
   if (kind === 'bitbucket') return 'https://id.atlassian.com/manage-profile/security/api-tokens';
-  const base = baseUrl.trim().replace(/\/+$/, '') || 'https://gitlab.com';
+  const typed = baseUrl.trim().replace(/(?<!\/)\/+$/, '');
+  const base = /^https?:\/\//i.test(typed) ? typed : 'https://gitlab.com';
   return `${base}/-/user_settings/personal_access_tokens?name=TorexPloy&scopes=api`;
 }
 

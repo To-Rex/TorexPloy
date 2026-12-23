@@ -206,11 +206,15 @@ test('an interactive exec hijacks the connection into a raw TTY pipe', async () 
     res.statusCode = 201;
     res.end();
   });
-  // Docker switches protocols after the JSON body (Node's parser consumes it); the fake echoes keystrokes back in upper case.
+  // Docker switches protocols after the JSON body; the fake echoes keystrokes back in upper case. Node's parser
+  // consumes that body from version 24 on, an older one hands it over as the first bytes of the raw connection.
   daemon.server.on('upgrade', (req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     daemon.calls.push({ method: req.method ?? '', url: req.url ?? '', body: '' });
     socket.write('HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
-    const echo = (chunk: Buffer): void => void socket.write(chunk.toString('utf8').toUpperCase());
+    const echo = (chunk: Buffer): void => {
+      const typed = chunk.toString('utf8').replace('{"Detach":false,"Tty":true}', '');
+      if (typed.length > 0) socket.write(typed.toUpperCase());
+    };
     if (head.length > 0) echo(head);
     socket.on('data', echo);
   });

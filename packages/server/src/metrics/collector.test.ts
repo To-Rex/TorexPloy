@@ -8,8 +8,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { METRIC_RANGE_WINDOWS } from '@ploy/shared';
 import { eachLimit } from '../lib/pool.ts';
 import { createContext } from '../main.ts';
+import { METRIC_ROLLUP_MS } from '../store/resources.ts';
+import { RAW_MS } from './collector.ts';
 
 const PROBE = [
   'cpu  1000 0 500 80000 100 0 50 0 0 0',
@@ -119,22 +122,64 @@ test('a chart has one point per bucket, the average of its samples', async () =>
   }
 });
 
-test("pruning removes every owner's old samples and nothing newer", async () => {
+test('old samples become averages, the oldest are dropped, and no chart changes', async () => {
   const { ctx, close } = await fleet(0, 0);
   try {
-    const { metrics, db } = ctx.stores;
-    assert.equal(metrics.prune(Date.now()), 0, 'nothing stored yet');
-    for (const owner of ['a', 'b', 'c']) {
-      for (const t of [1_000, 2_000, 3_000]) {
-        metrics.insertHost({ serverId: `srv-${owner}`, t, cpu: 1, memUsed: 1, memTotal: 2, diskUsed: 1, diskTotal: 2, load1: 1 });
-        metrics.insertApps([{ ownerId: `app-${owner}`, t, cpu: 1, mem: 1, memLimit: 2, rx: 0, tx: 0 }]);
+    const { metrics, db, settings } = ctx.stores;
+    const day = 24 * 3_600_000;
+    const now = 1_700_000_000_000;
+    await ctx.metrics.prune(now); // nothing stored yet
+    settings.setRaw('metrics.rolled_until', null);
+    settings.updatePlatform({ metricsRetentionDays: 3 });
+    // Four days of a sample a minute, at odd moments, for three owners.
+    db.transaction(() => {
+      for (const owner of ['a', 'b', 'c']) {
+        for (let t = now - 4 * day + 137; t < now; t += 60_000) {
+          const value = Math.round(50 + 40 * Math.sin(t / 5e6));
+          metrics.insertHost({ serverId: `srv-${owner}`, t, cpu: value, memUsed: value * 1e6, memTotal: 1e9, diskUsed: value * 1e7, diskTotal: 1e10, load1: 1 });
+          metrics.insertApps([{ ownerId: `app-${owner}`, t, cpu: value, mem: value * 1e6, memLimit: 1e9, rx: value, tx: value }]);
+        }
+      }
+    });
+    const charts = () =>
+      Object.values(METRIC_RANGE_WINDOWS).map(({ windowSec, bucketSec }) => {
+        const since = Math.max(now - windowSec * 1000, now - 2.9 * day);
+        // The first bucket is cut by the edge of the window; the whole ones are what must stay.
+        const whole = (point: { t: number }): boolean => point.t >= since;
+        return { host: metrics.hostSeries('srv-b', since, bucketSec * 1000).filter(whole), app: metrics.appSeries('app-b', since, bucketSec * 1000).filter(whole) };
+      });
+    const before = charts();
+    const count = () => Number(db.scalar('SELECT (SELECT COUNT(*) FROM metrics_host) + (SELECT COUNT(*) FROM metrics_app)'));
+    const rows = count();
+    await ctx.metrics.prune(now);
+    const after = charts();
+    for (const [index, chart] of before.entries()) {
+      for (const kind of ['host', 'app'] as const) {
+        assert.deepEqual(after[index]![kind].map((point) => point.t), chart[kind].map((point) => point.t));
+        // An average of rounded averages may differ in the last digit shown.
+        for (const [at, point] of chart[kind].entries()) assert.ok(Math.abs(point.cpu - after[index]![kind][at]!.cpu) <= 0.11, `${kind} ${point.t}: ${point.cpu} became ${after[index]![kind][at]!.cpu}`);
       }
     }
-    assert.equal(metrics.prune(2_500), 12);
-    assert.deepEqual(db.all('SELECT server_id AS id, t FROM metrics_host ORDER BY id').map((row) => [row.id, row.t]), [['srv-a', 3_000], ['srv-b', 3_000], ['srv-c', 3_000]]);
-    assert.deepEqual(db.all('SELECT owner_id AS id, t FROM metrics_app ORDER BY id').map((row) => [row.id, row.t]), [['app-a', 3_000], ['app-b', 3_000], ['app-c', 3_000]]);
-    assert.equal(metrics.prune(2_500), 0);
+    const oldest = now - 3 * day;
+    for (const [table, owner] of [['metrics_host', 'server_id'], ['metrics_app', 'owner_id']]) {
+      assert.equal(Number(db.scalar(`SELECT COUNT(DISTINCT ${owner}) FROM ${table}`)), 3);
+      assert.ok(Number(db.scalar(`SELECT MIN(t) FROM ${table}`)) >= oldest - METRIC_ROLLUP_MS);
+      assert.equal(Number(db.scalar(`SELECT COUNT(*) FROM ${table} WHERE t < ? AND t % ${METRIC_ROLLUP_MS} <> 0`, now - 9 * 3_600_000)), 0);
+    }
+    assert.ok(count() < rows / 5, `${rows} rows became ${count()}`);
+    // A second pass, also one that starts from the beginning again, finds nothing to do.
+    const settled = db.all('SELECT * FROM metrics_app ORDER BY owner_id, t');
+    await ctx.metrics.prune(now);
+    settings.setRaw('metrics.rolled_until', null);
+    await ctx.metrics.prune(now);
+    assert.deepEqual(db.all('SELECT * FROM metrics_app ORDER BY owner_id, t'), settled);
   } finally {
     close();
+  }
+});
+
+test('every chart that reaches past the raw samples has buckets the averages fit into', () => {
+  for (const [range, { windowSec, bucketSec }] of Object.entries(METRIC_RANGE_WINDOWS)) {
+    if (windowSec * 1000 > RAW_MS) assert.equal((bucketSec * 1000) % METRIC_ROLLUP_MS, 0, range);
   }
 });

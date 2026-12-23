@@ -331,7 +331,7 @@ export function normalizeRegistryAddress(value: string): string {
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, '')
-    .replace(/\/+$/, '')
+    .replace(/(?<!\/)\/+$/, '')
     .replace(/\/v[12]$/, '');
   return DOCKER_HUB_ALIASES.includes(host) ? DOCKER_HUB : host;
 }

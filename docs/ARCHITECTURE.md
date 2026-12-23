@@ -759,7 +759,7 @@ unutgan, lekin panelga kirib turgan egasi (masalan, GitHub orqali) uchun parol o
 - `EventBus` → `/api/events` (team bo'yicha SSE): deployment, ilova, servis va server holatlari.
 - Build log: avval fayldan replay, keyin live tail. Kech ulangan mijoz ham to'liq logni ko'radi.
 - Runtime log: Docker logs `follow` stream → SSE.
-- Metrikalar: host (CPU/RAM/disk/load) va ilova (CPU/RAM/network) har 15 soniyada; grafiklar time-bucket bo'yicha agregatsiya qilinadi; retention sozlanadi.
+- Metrikalar: host (CPU/RAM/disk/load) va ilova (CPU/RAM/network) har 15 soniyada; grafiklar time-bucket bo'yicha agregatsiya qilinadi; retention sozlanadi. Har bir oʻlchov 7 soat saqlanadi, undan eskilari 12 daqiqalik oʻrtachaga aylantiriladi (`MetricStore.compact`): 24 soatlik va 7 kunlik grafik boʻlaklari shunga karrali, shuning uchun grafiklar oʻzgarmaydi. Tozalash har bir egaga alohida, bir kunlik boʻlaklarda va soʻrovlarga yoʻl berib ishlaydi.
 - `/api/health` (liveness), `/api/health/ready` (DB + Docker + proxy).
 - Jamoa bo'yicha ro'yxatlar: `GET /api/deployments` (keyset kursor, `?status=` — holat yoki `active` =
   navbatda/build/deploy) va `GET /api/cron` (loyiha → ilova → nom tartibida, server nomi bilan).

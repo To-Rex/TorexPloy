@@ -46,9 +46,9 @@ export class Maintenance {
     this.ctx.stores.teams.pruneInvitations();
   }
 
-  pruneRetention(): void {
-    this.ctx.metrics.prune();
+  async pruneRetention(): Promise<void> {
     this.ctx.stores.audit.prune(new Date(Date.now() - AUDIT_RETENTION_DAYS * 24 * 3_600_000).toISOString());
+    await this.ctx.metrics.prune();
   }
 
   /** Workspaces of builds that are no longer running (left behind by a crash). */

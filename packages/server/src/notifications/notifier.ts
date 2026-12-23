@@ -33,7 +33,7 @@ const TIMEOUT_MS = 10_000;
 const REPEAT_WINDOW_MS = 30 * 60_000;
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function clip(value: string, max: number): string {
