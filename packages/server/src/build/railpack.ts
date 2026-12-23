@@ -23,7 +23,7 @@ import { childEnv, envNames, imageLabels, runBuilder, type ExternalBuildRequest,
 
 export const RAILPACK_LABEL = 'Railpack';
 
-/** The BuildKit frontend that builds Railpack plans; its tags are the CLI versions (`v0.40.1`). */
+/** The BuildKit frontend that builds Railpack plans; its tags are the CLI versions (`v0.46.2`). */
 export const RAILPACK_FRONTEND = 'ghcr.io/railwayapp/railpack-frontend';
 
 export function frontendImage(version: string): string {

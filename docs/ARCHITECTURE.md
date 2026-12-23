@@ -299,6 +299,13 @@ start buyrugʻi image'ning oʻzida.
   (`--filter` buyruqlari bilan), Django'da `STATIC_ROOT` yoʻq va hokazo. Ular deploy logida va reja oynasida
   koʻrsatiladi.
 
+Yigʻish serveri: server sahifasidagi “Ilovalar qayerda yigʻiladi” (`servers.build_server_id`). Build oʻsha serverning
+Docker’ida bajariladi, tayyor image `docker save` → `docker load` oqimi bilan panel orqali ishlaydigan serverga oʻtadi
+(`Deployer.moveImage`): registr kerak emas, diskka yozilmaydi, yigʻish serverida faqat kesh qoladi. Protsessor turi
+bir xil boʻlishi shart. Yigʻish serveri ishlamayotgan boʻlsa, deploy aniq xato bilan toʻxtaydi va eski versiya ishlayveradi:
+zaif serverda jimgina yigʻib yuborilmaydi. Umumiy (lokal) server uchun tanlangan jamoa serveriga boshqa jamoaning kodi
+yuborilmaydi. Har safar image toʻliq koʻchadi; Compose loyihalari oʻz serverida yigʻiladi.
+
 ### 5.8 Oʻz-oʻzini yangilash
 
 Dokploy uslubida: panel yangi versiya borligini oʻzi aytadi va bir bosishda almashadi. Kod `updates/` katalogida,
@@ -626,6 +633,11 @@ Panelga oʻrnatilgan agent: model bilan suhbat, asboblar chaqiruvi, tasdiqlash v
   tasdigʻi) va ikkala adapterning sim formati; `ai/skills/skills.test.ts`: `SKILL.md` oʻqish, skaner, GitHub arxivini
   oqim sifatida oʻqish, kutubxona sifati va uch tilda skill topish.
 
+Yiqilgan deploy izohi (`AiManager.explainFailure`, sozlama `explainFailures`, standart holatda oʻchiq): jurnalning oxirgi
+250 qatori parollari yashirilgan holda standart modelga yuboriladi, asboblarsiz bitta soʻrov. Shuning uchun build
+chiqargan matn eng yomon holatda izohni chalgʻitadi, lekin hech narsa qila olmaydi. Javob deploy qilgan odam (push boʻlsa,
+jamoa egasi) tilida va uning kunlik token chegarasi hisobidan; bildirishnoma izohni kutadi (koʻpi bilan 60 s).
+
 ### 5.15 MCP server, OAuth va CLI
 
 Tashqi AI agentlar va terminal uchun kirish (`packages/server/src/mcp/`, `packages/cli/`).
@@ -805,6 +817,22 @@ Server, deploy va servis xatolari ikki shaklda saqlanadi: barqaror **sabab kodi*
 masalan `ssh_auth`, `health_timeout`, `oom`) va inglizcha texnik xabar. Panel kodni joriy tilga tarjima qiladi,
 texnik xabar esa "Texnik tafsilotlar" ichida koʻrinadi. Shu tufayli interfeys toʻliq oʻzbekcha boʻlib qoladi,
 diagnostika esa yoʻqolmaydi.
+
+### 7.4 Chidamlilik va ochiq cheklovlar
+
+- **Panel toʻxtasa, ilovalar toʻxtamaydi.** Konteynerlar va Caddy har bir serverda mustaqil ishlaydi; panel faqat
+  boshqaradi. Jonli sinovda panel qayta ishga tushganda ham, uning mashinasi butunlay yoʻqolganda ham boshqa
+  serverlardagi ilovalar uzilmadi.
+- **Panel bitta nusxada ishlaydi.** Avtomatik almashinish (HA) yoʻq: SQLite bitta fayl, bitta yozuvchi. Oʻrniga tez
+  tiklash bor (7.2): jonli sinovda toza oʻrnatishdan tiklangan panelgacha taxminan 20 soniya ketdi (image tayyor
+  boʻlganda). Shu vaqt ichida deploy va cron ishlamaydi.
+- **Server yoʻqolsa, undagi ilovalar boshqa serverga oʻzi koʻchmaydi.** Nusxalar (`replicas`) bitta serverda turadi.
+  Qayta deploy va bazani zaxiradan tiklash kerak.
+- **Docker soketi serverdagi root huquqi demakdir.** Panelni egallagan odam unga ulangan barcha serverlarni egallaydi.
+  Bu shunday panellarning hammasiga xos, kamaytirish yoʻllari: panelni ilovalarsiz alohida kichik serverga qoʻying,
+  ilovalarni SSH serverlarda ishlating, 2FA yoki passkey yoqing, panelga faqat HTTPS domen orqali kiring.
+- **Mustaqil audit oʻtkazilmagan.** Har push’da CodeQL va testlar, har kecha image skaneri ishlaydi (`scan.yml`);
+  bular tashqi auditning oʻrnini bosmaydi.
 
 ## 8. UX tamoyillari
 

@@ -50,6 +50,7 @@ export interface StoredAiSettings {
   instructions: string;
   compactAt: number;
   skillsAuto: AiSkillAuto;
+  explainFailures: boolean;
 }
 
 const KEY = 'ai';
@@ -67,6 +68,8 @@ export const DEFAULT_AI_SETTINGS: StoredAiSettings = {
   compactAt: 120_000,
   // Skills from the built-in library and the administrator's registries are installed as they are needed.
   skillsAuto: 'trusted',
+  // Off until asked for: it spends tokens and sends logs to the provider without anyone pressing a button.
+  explainFailures: false,
 };
 
 /** The address a provider is reached at: what was typed, or the kind's own. */
@@ -149,6 +152,7 @@ export class AiSettings {
       instructions: settings.instructions,
       compactAt: settings.compactAt,
       skillsAuto: settings.skillsAuto,
+      explainFailures: settings.explainFailures,
     };
   }
 
@@ -238,6 +242,7 @@ export class AiSettings {
       instructions: input.instructions ?? before.instructions,
       compactAt: input.compactAt ?? before.compactAt,
       skillsAuto: input.skillsAuto ?? before.skillsAuto,
+      explainFailures: input.explainFailures ?? before.explainFailures,
     };
     // References to a provider or model that is gone fall back to something that exists.
     const refs = new Set(next.providers.flatMap((provider) => provider.models.map((model) => aiModelRef(provider.id, model))));

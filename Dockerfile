@@ -9,16 +9,16 @@
 
 # Builder CLI versions (see packages/server/src/build/{nixpacks,railpack,buildpacks}.ts).
 ARG NIXPACKS_VERSION=1.41.0
-ARG RAILPACK_VERSION=0.40.1
-ARG PACK_VERSION=0.40.9
+ARG RAILPACK_VERSION=0.46.2
+ARG PACK_VERSION=0.41.0
 # sha256 of each release tarball. Railpack (checksums.txt) and pack (*.sha256) publish theirs;
 # Nixpacks publishes none, so its sums were taken from the release assets when the version was pinned.
 ARG NIXPACKS_SHA256_AMD64=0f55de7874507b9cf7502113120bd96f2ab6979f78d10eaf2eb2ade9207b3af6
 ARG NIXPACKS_SHA256_ARM64=912bd02dd2bb6f9c3a9ed965fe8a68b4aa318dc7a2546e2eca6f2806a894ba39
-ARG RAILPACK_SHA256_AMD64=2842de93e68713af9037e0bc0a398d7da78f3b96aa4804303a638db2bc69bd30
-ARG RAILPACK_SHA256_ARM64=c24a064b586b8f4f8c2fab44dd5ef19253e4c6cc4e1df793b3ae19cd87f7a5d4
-ARG PACK_SHA256_AMD64=dc0ee1e931cf8a106d7555a01a214864f9acb60b77adf15d69b74df4404758e9
-ARG PACK_SHA256_ARM64=091ccb213823656c727731537ef8f1000eb4dc3ec61641506653e7f9d6da0c5e
+ARG RAILPACK_SHA256_AMD64=95342c705a29a0bed31108d03726dbdfb9d4e128464926e13430ce2cf3ebca6c
+ARG RAILPACK_SHA256_ARM64=0b78b33ae8c3331a8442a0956959dea3b5febda0de1525d8c088c7544c779984
+ARG PACK_SHA256_AMD64=bfe7d0d2db7516eb1dd3d17a001746cd11e5ac2263f097ca43987fe32f69ed30
+ARG PACK_SHA256_ARM64=a8748679a55805b80571da062e4743aec09b4ddcc91239be39298a8062d25fe4
 # Build identity: the git commit and time this image was made from. The panel compares the commit with the
 # tracked branch to offer updates; empty for an ad-hoc build (then any published commit counts as newer).
 ARG PLOY_COMMIT=
@@ -73,7 +73,8 @@ RUN set -eu; \
 
 FROM node:26-alpine AS runtime
 # docker CLI + buildx drive BuildKit builds; git fetches sources; openssh reaches remote servers.
-RUN apk add --no-cache docker-cli docker-cli-buildx docker-cli-compose git openssh-client tini ca-certificates
+# The upgrade takes the security fixes Alpine published after the base image was made.
+RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-buildx docker-cli-compose git openssh-client tini ca-certificates
 # nixpacks and railpack (Railway's builders) and pack (Heroku/Paketo buildpacks) run as CLIs here.
 COPY --from=tools /out/nixpacks /out/railpack /out/pack /usr/local/bin/
 WORKDIR /app
@@ -87,6 +88,8 @@ COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY packages/cli/package.json packages/cli/
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund --workspace @ploy/server --workspace @ploy/shared
+# Nothing here runs npm any more, and what is not there cannot have holes.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY packages/shared/src packages/shared/src
 COPY packages/server/src packages/server/src
 COPY --from=web /app/packages/web/dist packages/web/dist

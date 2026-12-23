@@ -312,6 +312,8 @@ export interface ServerDto {
   hostKeyFingerprint: string | null;
   docker: { version: string; os: string; arch: string; cpus: number; memoryBytes: number } | null;
   proxy: { running: boolean; version: string | null } | null;
+  /** The server that builds images for this one; null when it builds them itself. */
+  buildServerId: string | null;
   applicationCount: number;
   serviceCount: number;
   lastSeenAt: string | null;
@@ -607,6 +609,8 @@ export interface DeploymentDto extends DeploymentSummaryDto {
   errorMessage: string | null;
   /** Stable reason code for `errorMessage`, for translation. */
   errorCode: string | null;
+  /** What TorexAi makes of the failure, when the administrator lets it explain them. */
+  explanation: string | null;
   sourceDeploymentId: string | null;
   createdBy: { id: string; name: string } | null;
   startedAt: string | null;

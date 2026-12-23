@@ -73,10 +73,10 @@ curl -fsSL https://raw.githubusercontent.com/To-Rex/TorexPloy/main/deploy/instal
 | | |
 |---|---|
 | **部署** | GitHub、GitLab、Bitbucket、任意 Git 地址、Docker 镜像，或者直接拖入文件夹或 zip。支持 TorexBuilder、Dockerfile、Nixpacks、Railpack、buildpacks 和静态站点。零停机部署、健康检查、一键回滚、PR 预览、Docker Compose、现成模板（n8n、Grafana、WordPress、Ghost 等）。 |
-| **数据** | PostgreSQL、MySQL、MariaDB、MongoDB、Redis、RabbitMQ、MinIO、ClickHouse。浏览器中的数据库控制台（数据表、SQL 编辑器、EXPLAIN）、兼容 S3 的文件存储、定时备份（也可备份到 S3）和数据卷备份。 |
+| **数据** | PostgreSQL、MySQL、MariaDB、MongoDB、Redis、RabbitMQ、MinIO、ClickHouse。浏览器中的数据库控制台（数据表、SQL 编辑器、EXPLAIN）、兼容 S3 的文件存储、定时备份（也可备份到 S3）和数据卷备份。每周通过实际恢复来验证数据库备份，面板本身每晚加密备份。 |
 | **网络与监控** | 通过 Caddy 自动配置 HTTPS、域名和路径路由、实时构建日志和运行日志、CPU、内存、磁盘和网络指标、网页终端，以及发送到 Telegram、Discord、Slack 和 webhook 的通知。 |
 | **AI 与自动化** | TorexAi（Claude、ChatGPT、Grok 或任何兼容 OpenAI 的服务商），内置 18 项技能；`torex` 命令行、MCP 服务器、API 令牌、定时任务。 |
-| **团队与安全** | 角色与邀请、通行密钥（passkey）、双重验证（2FA）、使用 GitHub 登录、审计日志、机密加密存储、每个项目独立的网络、多台服务器。 |
+| **团队与安全** | 角色与邀请、通行密钥（passkey）、双重验证（2FA）、使用 GitHub 登录、审计日志、机密加密存储、每个项目独立的网络、多台服务器，并可为配置较低的服务器指定单独的构建服务器。 |
 
 各项功能的详细说明见 [docs/FEATURES.md](docs/FEATURES.md)（乌兹别克语）。
 

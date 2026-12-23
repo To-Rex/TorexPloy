@@ -47,8 +47,13 @@ export function registerServerRoutes(app: Hono<Env>, ctx: Context): void {
     if (server.kind === 'local' && (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined)) {
       throw forbidden('The local server has no connection settings');
     }
+    if (input.buildServerId != null) {
+      const builder = stores.servers.getForTeam(requireTeam(c).teamId, input.buildServerId);
+      if (builder === undefined || builder.id === server.id) throw notFound('Server');
+    }
     stores.servers.update(server.id, input);
-    await ctx.connections.invalidate(server.id);
+    // A new name or build server must not cut what is running there.
+    if (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined) await ctx.connections.invalidate(server.id);
     if (credentials !== undefined) await ctx.servers.setCredentials(server.id, credentials);
     audit(ctx, c, 'server.updated', { type: 'server', id: server.id, name: input.name ?? server.name }, credentials === undefined ? {} : { auth: credentials.method });
     return c.json(serverDto(ctx, stores.servers.get(server.id)!));

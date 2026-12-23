@@ -50,6 +50,7 @@ interface Draft {
   dailyTokenLimit: string;
   instructions: string;
   compactAt: string;
+  explainFailures: boolean;
 }
 
 let keySeq = 0;
@@ -81,6 +82,7 @@ function toDraft(settings: AiSettingsDto): Draft {
     dailyTokenLimit: settings.dailyTokenLimit === null ? '' : String(settings.dailyTokenLimit),
     instructions: settings.instructions,
     compactAt: String(settings.compactAt),
+    explainFailures: settings.explainFailures,
   };
 }
 
@@ -106,6 +108,7 @@ function toInput(draft: Draft): AiSettingsInput {
     dailyTokenLimit: draft.dailyTokenLimit.trim().length === 0 || !Number.isFinite(limit) ? null : Math.max(1_000, Math.round(limit)),
     instructions: draft.instructions,
     compactAt: Number.isFinite(compact) ? Math.min(900_000, Math.max(8_000, Math.round(compact))) : 120_000,
+    explainFailures: draft.explainFailures,
   };
 }
 
@@ -462,6 +465,7 @@ export function AiSettingsPage() {
               <Input inputMode="numeric" value={draft.compactAt} onChange={(event) => update({ compactAt: event.target.value.replace(/[^\d\s]/g, '') })} />
             </Field>
           </div>
+          <Switch checked={draft.explainFailures} onChange={(explainFailures) => update({ explainFailures })} label={s.explainFailures} hint={s.explainFailuresHint} />
           <Field label={s.instructions} hint={s.instructionsHint}>
             <Textarea rows={4} maxLength={4_000} value={draft.instructions} placeholder={s.instructionsPlaceholder} onChange={(event) => update({ instructions: event.target.value })} />
           </Field>

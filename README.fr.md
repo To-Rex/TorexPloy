@@ -73,10 +73,10 @@ Les mises à jour suivantes s’installent depuis le panneau en un clic. À la m
 | | |
 |---|---|
 | **Déploiement** | GitHub, GitLab, Bitbucket, n’importe quelle URL Git, une image Docker, ou un dossier ou un zip déposé. TorexBuilder, Dockerfile, Nixpacks, Railpack, buildpacks et sites statiques. Déploiements sans interruption, contrôles de santé, retour arrière en un clic, aperçus de PR, Docker Compose, modèles prêts à l’emploi (n8n, Grafana, WordPress, Ghost et d’autres). |
-| **Données** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Console de base de données dans le navigateur (tables, éditeur SQL, EXPLAIN), stockage de fichiers compatible S3, sauvegardes planifiées (vers S3 aussi) et sauvegardes de volumes. |
+| **Données** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Console de base de données dans le navigateur (tables, éditeur SQL, EXPLAIN), stockage de fichiers compatible S3, sauvegardes planifiées (vers S3 aussi) et sauvegardes de volumes. Chaque semaine, une sauvegarde de base est vérifiée par une restauration, et le panneau lui-même est sauvegardé, chiffré, chaque nuit. |
 | **Réseau et supervision** | HTTPS automatique via Caddy, domaines et routage par chemin, journaux de build et d’exécution en direct, métriques de CPU, de mémoire, de disque et de réseau, terminal web, notifications vers Telegram, Discord, Slack et des webhooks. |
 | **IA et automatisation** | TorexAi (Claude, ChatGPT, Grok ou tout fournisseur compatible OpenAI) avec 18 compétences intégrées, la CLI `torex`, un serveur MCP, des jetons d’API, des tâches cron. |
-| **Équipe et sécurité** | Rôles et invitations, passkeys, 2FA, connexion avec GitHub, journal d’audit, secrets chiffrés, un réseau distinct par projet, plusieurs serveurs. |
+| **Équipe et sécurité** | Rôles et invitations, passkeys, 2FA, connexion avec GitHub, journal d’audit, secrets chiffrés, un réseau distinct par projet, plusieurs serveurs, et un serveur de build à part pour les plus petits. |
 
 Le détail de chacune : [docs/FEATURES.md](docs/FEATURES.md), en ouzbek.
 

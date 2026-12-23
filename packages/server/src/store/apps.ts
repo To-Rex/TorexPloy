@@ -670,6 +670,8 @@ export interface DeploymentRecord {
   errorMessage: string | null;
   /** Stable reason code for a failure (translated in the dashboard). */
   errorCode: string | null;
+  /** What TorexAi makes of the failure, when it is asked to explain them. */
+  explanation: string | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -703,6 +705,7 @@ function mapDeployment(row: Row): DeploymentRecord {
     upload: json<UploadInfo | null>(row.upload, null),
     errorMessage: strOrNull(row.error_message),
     errorCode: strOrNull(row.error_code),
+    explanation: strOrNull(row.explanation),
     createdBy: strOrNull(row.created_by),
     createdByName: strOrNull(row.created_by_name),
     createdAt: str(row.created_at),
@@ -872,6 +875,10 @@ export class DeploymentStore {
 
   setImage(id: string, imageTag: string, buildDurationMs: number | null): void {
     this.db.run('UPDATE deployments SET image_tag = ?, build_duration_ms = ? WHERE id = ?', imageTag, buildDurationMs, id);
+  }
+
+  setExplanation(id: string, text: string): void {
+    this.db.run('UPDATE deployments SET explanation = ? WHERE id = ?', text, id);
   }
 
   setContainers(id: string, containers: string[], port: number | null): void {

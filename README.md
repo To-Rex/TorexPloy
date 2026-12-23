@@ -71,10 +71,10 @@ Keyingi yangilanishlar panelning oʻzidan, bitta tugma bilan oʻrnatiladi. Qoʻl
 | | |
 |---|---|
 | **Joylashtirish** | GitHub, GitLab, Bitbucket, istalgan Git URL, Docker image yoki papka/zip yuklash. TorexBuilder, Dockerfile, Nixpacks, Railpack, buildpack’lar va statik saytlar. Uzilishsiz deploy, health-check, bir bosishda rollback, PR preview, Docker Compose, tayyor shablonlar (n8n, Grafana, WordPress, Ghost va boshqalar). |
-| **Maʼlumotlar** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Brauzerdagi baza konsoli (jadvallar, SQL muharriri, EXPLAIN), S3-mos fayl ombori, jadval boʻyicha zaxira nusxalar (S3’ga ham) va disklar zaxirasi. |
+| **Maʼlumotlar** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Brauzerdagi baza konsoli (jadvallar, SQL muharriri, EXPLAIN), S3-mos fayl ombori, jadval boʻyicha zaxira nusxalar (S3’ga ham) va disklar zaxirasi. Baza nusxasi har hafta sinab tiklab koʻriladi, panelning oʻzi ham har kecha shifrlab nusxalanadi. |
 | **Tarmoq va kuzatuv** | Caddy orqali avtomatik HTTPS, domenlar va yoʻl boʻyicha marshrutlash, jonli build va runtime loglari, CPU/RAM/disk/tarmoq metrikalari, veb-terminal, Telegram, Discord, Slack va webhook bildirishnomalari. |
 | **AI va avtomatlashtirish** | TorexAi (Claude, ChatGPT, Grok yoki OpenAI formatidagi istalgan provayder) va 18 ta ichki skill, `torex` CLI, MCP server, API tokenlar, cron vazifalar. |
-| **Jamoa va xavfsizlik** | Rollar va taklifnomalar, passkey, 2FA, GitHub orqali kirish, audit jurnali, shifrlangan sirlar, har bir loyihaga alohida tarmoq, bir nechta server. |
+| **Jamoa va xavfsizlik** | Rollar va taklifnomalar, passkey, 2FA, GitHub orqali kirish, audit jurnali, shifrlangan sirlar, har bir loyihaga alohida tarmoq, bir nechta server, zaif serverlar uchun alohida yigʻish serveri. |
 
 Har birining tafsiloti: [docs/FEATURES.md](docs/FEATURES.md).
 

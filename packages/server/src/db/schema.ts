@@ -1408,6 +1408,22 @@ ALTER TABLE backups ADD COLUMN checked_at TEXT;
 ALTER TABLE services ADD COLUMN backup_check_due TEXT;
 `,
   },
+  {
+    version: 24,
+    name: 'build-servers',
+    sql: `
+-- Images for this server are built on that one and moved over; NULL builds them here.
+ALTER TABLE servers ADD COLUMN build_server_id TEXT REFERENCES servers(id) ON DELETE SET NULL;
+`,
+  },
+  {
+    version: 25,
+    name: 'explained-failures',
+    sql: `
+-- What TorexAi makes of a failed deployment, when the administrator lets it explain them.
+ALTER TABLE deployments ADD COLUMN explanation TEXT;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

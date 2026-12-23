@@ -129,6 +129,11 @@ export function DeploymentPage() {
             <p>
               <Reason kind="deploy" code={data.errorCode} message={data.errorMessage} />
             </p>
+            {data.explanation !== null && (
+              <p>
+                <strong>TorexAi:</strong> {data.explanation}
+              </p>
+            )}
             {app.data?.activeDeployment !== null && app.data?.activeDeployment !== undefined && app.data.activeDeployment.id !== data.id && <p>{m.deployment.previousKeptServing}</p>}
             {ai.data?.ready === true && (
               <p>

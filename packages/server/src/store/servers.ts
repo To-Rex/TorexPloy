@@ -40,6 +40,8 @@ export interface ServerRecord {
   publicIp: string | null;
   dockerInfo: DockerInfo | null;
   proxyInfo: ProxyInfo | null;
+  /** The server that builds images for this one; null when it builds them itself. */
+  buildServerId: string | null;
   lastSeenAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -64,6 +66,7 @@ function mapServer(row: Row): ServerRecord {
     publicIp: strOrNull(row.public_ip),
     dockerInfo: json<DockerInfo | null>(row.docker_info, null),
     proxyInfo: json<ProxyInfo | null>(row.proxy_info, null),
+    buildServerId: strOrNull(row.build_server_id),
     lastSeenAt: strOrNull(row.last_seen_at),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -154,7 +157,7 @@ export class ServerStore {
     return this.db.all('SELECT * FROM servers ORDER BY created_at').map(mapServer);
   }
 
-  update(id: string, patch: { name?: string; host?: string; port?: number; username?: string }): void {
+  update(id: string, patch: { name?: string; host?: string; port?: number; username?: string; buildServerId?: string | null }): void {
     const current = this.get(id);
     if (current === undefined) return;
     const connectionChanged =
@@ -162,11 +165,12 @@ export class ServerStore {
       (patch.port !== undefined && patch.port !== current.port) ||
       (patch.username !== undefined && patch.username !== current.username);
     this.db.run(
-      `UPDATE servers SET name = ?, host = ?, port = ?, username = ?, updated_at = ?,
+      `UPDATE servers SET build_server_id = ?, name = ?, host = ?, port = ?, username = ?, updated_at = ?,
               host_key = CASE WHEN ? THEN NULL ELSE host_key END,
               host_key_fingerprint = CASE WHEN ? THEN NULL ELSE host_key_fingerprint END,
               status = CASE WHEN ? THEN 'pending' ELSE status END
         WHERE id = ?`,
+      patch.buildServerId === undefined ? current.buildServerId : patch.buildServerId,
       patch.name ?? current.name,
       patch.host ?? current.host,
       patch.port ?? current.port,

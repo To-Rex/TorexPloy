@@ -4,6 +4,18 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.16.0] - 2026-12-23
+
+### Qoʻshildi
+- **Yigʻish serveri (build server).** Zaif serverdagi ilovalarni kuchliroq serverda yigʻish mumkin: server sahifasida “Ilovalar qayerda yigʻiladi” boʻlimidan tanlang. Tayyor image toʻgʻridan-toʻgʻri ishlaydigan serverga oʻtadi, alohida registr kerak emas. Shunda build ishlab turgan ilovalarning xotirasini egallamaydi.
+- **TorexAi yiqilgan deploy sababini oʻzi tushuntiradi** (standart holatda oʻchiq): Sozlamalar → TorexAi boʻlimida yoqilsa, deploy yiqilganda sababi va yechimi deploy sahifasida hamda Telegram, Discord yoki Slack xabarida chiqadi. AI hech narsani oʻzgartirmaydi, jurnaldagi parollar unga yuborilmaydi.
+
+### Oʻzgardi
+- **Xavfsizlik.** Panel image’i yangilandi: Alpine xavfsizlik tuzatishlari, Railpack 0.46.2 va pack 0.41.0 (ikkalasining eski versiyasida maʼlum zaifliklar bor edi), keraksiz npm olib tashlandi. Railpack endi versiyasi koʻrsatilmagan loyihalarda yangiroq Go, Rust va pnpm oladi, `.dockerignore` boʻlmasa `node_modules` va `.venv` ni build’ga qoʻshmaydi.
+
+### Tuzatildi
+- Server nomini oʻzgartirish oʻsha serverda ketayotgan deploy’ni uzib qoʻyishi mumkin edi.
+
 ## [0.15.0] - 2026-12-23
 
 ### Qoʻshildi

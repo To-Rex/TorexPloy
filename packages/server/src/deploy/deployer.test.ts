@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { concatZip, createZip } from '@ploy/shared';
@@ -18,6 +18,7 @@ import { AppError } from '../lib/errors.ts';
 import { readTar } from '../lib/tar.ts';
 import { createContext } from '../main.ts';
 import type { Context } from '../context.ts';
+import { DockerClient } from '../docker/client.ts';
 import { generateToken } from '../lib/crypto.ts';
 
 interface FakeContainer {
@@ -67,7 +68,7 @@ class FakeDocker {
   handle(method: string, rawUrl: string, body: Buffer, headers: IncomingHttpHeaders = {}): { status: number; json?: unknown; raw?: Buffer } {
     const url = new URL(rawUrl, 'http://docker');
     const path = url.pathname.replace(/^\/v1\.\d+/, '');
-    const parsed = body.length > 0 && !path.endsWith('/archive') ? (JSON.parse(body.toString('utf8')) as Record<string, unknown>) : {};
+    const parsed = body.length > 0 && !path.endsWith('/archive') && path !== '/images/load' ? (JSON.parse(body.toString('utf8')) as Record<string, unknown>) : {};
     const filters = JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>;
 
     if (path === '/version') return { status: 200, json: { Version: '28.0.1', ApiVersion: '1.47', Os: 'linux', Arch: 'amd64' } };
@@ -96,6 +97,13 @@ class FakeDocker {
       this.pulls.push({ image: `${url.searchParams.get('fromImage')}:${url.searchParams.get('tag')}`, auth: typeof auth === 'string' ? auth : null });
       return { status: 200, raw: Buffer.from(`${JSON.stringify({ status: 'Pull complete' })}\n`) };
     }
+    if (path === '/images/load') {
+      this.images.add(body.toString('utf8'));
+      return { status: 200, raw: Buffer.from(`${JSON.stringify({ stream: `Loaded image: ${body.toString('utf8')}` })}\n`) };
+    }
+    const saved = /^\/images\/(.+)\/get$/.exec(path);
+    // The "tar" of an image is its name.
+    if (saved !== null) return this.images.has(decodeURIComponent(saved[1]!)) ? { status: 200, raw: Buffer.from(decodeURIComponent(saved[1]!)) } : { status: 404, json: { message: 'No such image' } };
     const image = /^\/images\/(.+)\/(json|tag)$/.exec(path);
     if (image !== null) {
       const name = decodeURIComponent(image[1]!);
@@ -513,6 +521,72 @@ test('an upload application needs an archive, pins it at enqueue time, and repor
     assert.equal(manual.upload?.id, 'upl_v2');
     ctx.deployer.cancel(manual.id);
   } finally {
+    await cleanup();
+  }
+});
+
+test('an application is built on the build server of its own server, and only the finished image comes over', async () => {
+  const { ctx, docker, dir, cleanup } = await setup();
+  const path = process.env.PATH;
+  const strong = new FakeDocker();
+  await strong.listen(join(dir, 'strong.sock'));
+  try {
+    const { app } = createApp(ctx);
+    const archive = uploadPath(ctx.config.dataDir, app.id, 'upl_1');
+    mkdirSync(dirname(archive), { recursive: true });
+    writeFileSync(archive, concatZip(await createZip([{ path: 'index.html', data: new TextEncoder().encode('hi') }])));
+    ctx.stores.applications.update(app.id, { sourceType: 'upload', image: null });
+    ctx.stores.applications.setUpload(app.id, { id: 'upl_1', name: 'site.zip', size: 10, files: 1, bytes: 2, uploadedAt: new Date().toISOString() });
+
+    // The `docker` command line: "builds" by creating the image in whichever daemon DOCKER_HOST names.
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh
+tag=''; while [ $# -gt 0 ]; do case "$1" in --tag|-t) tag="$2";; --tag=*) tag="\${1#--tag=}";; esac; shift; done
+[ -z "$tag" ] || curl -sf --unix-socket "\${DOCKER_HOST#unix://}" -X POST "http://docker/images/create?fromImage=\${tag%:*}&tag=\${tag##*:}" >/dev/null
+`);
+    chmodSync(join(bin, 'docker'), 0o755);
+    process.env.PATH = `${bin}:${path}`;
+
+    const builder = ctx.stores.servers.createSsh({ teamId: app.teamId, name: 'strong', host: '192.0.2.1', port: 22, username: 'root', sealedPrivateKey: 'x', publicKey: 'x', hostKey: 'x' });
+    ctx.stores.servers.setStatus(builder.id, 'ready', null);
+    const info = { version: '28', apiVersion: '1.47', os: 'linux', arch: 'x86_64', cpus: 8, memoryBytes: 1 };
+    ctx.stores.servers.setDockerInfo(builder.id, info);
+    const real = ctx.connections.docker.bind(ctx.connections);
+    ctx.connections.docker = async (id) => (id === builder.id ? new DockerClient(join(dir, 'strong.sock')) : real(id));
+    ctx.stores.servers.update(app.serverId, { buildServerId: builder.id });
+    const deploy = async () => {
+      const { id } = ctx.deployer.enqueue({ app: ctx.stores.applications.get(app.id)!, trigger: 'manual', createdBy: null });
+      const status = await settle(ctx, id);
+      return { status, deployment: ctx.stores.deployments.get(id)!, log: readFileSync(join(ctx.config.dataDir, 'logs', 'deployments', `${id}.log`), 'utf8') };
+    };
+
+    const good = await deploy();
+    assert.equal(good.status, 'succeeded', good.log);
+    assert.match(good.log, /Building on strong[\s\S]*Moved \d+ B/);
+    assert.ok(docker.images.has(good.deployment.imageTag!), 'the image is where it runs');
+    assert.ok(!strong.images.has(good.deployment.imageTag!), 'and no longer where it was built');
+    assert.equal(strong.containers.size, 0);
+
+    // Another type of processor, and a build server that is away, are said plainly; the running version stays.
+    ctx.stores.servers.setDockerInfo(builder.id, { ...info, arch: 'aarch64' });
+    assert.match((await deploy()).deployment.errorMessage ?? '', /strong is aarch64 and local is x86_64/);
+    ctx.stores.servers.setDockerInfo(builder.id, info);
+    ctx.stores.servers.setStatus(builder.id, 'offline', 'gone');
+    assert.match((await deploy()).deployment.errorMessage ?? '', /build server strong is not ready/);
+    assert.equal(ctx.stores.applications.get(app.id)!.activeDeploymentId, good.deployment.id);
+
+    // The shared host may point at one team's server: another team's code is not sent there.
+    ctx.stores.servers.setStatus(builder.id, 'ready', null);
+    ctx.stores.db.run('UPDATE servers SET team_id = ? WHERE id = ?', ctx.stores.teams.create('Others').id, builder.id);
+    const own = await deploy();
+    assert.equal(own.status, 'succeeded', own.log);
+    assert.doesNotMatch(own.log, /Building on/);
+    ctx.stores.servers.delete(builder.id);
+    assert.equal(ctx.stores.servers.get(app.serverId)!.buildServerId, null);
+  } finally {
+    process.env.PATH = path;
+    strong.server.close();
     await cleanup();
   }
 });

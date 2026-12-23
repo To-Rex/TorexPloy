@@ -328,6 +328,8 @@ export interface AiSettingsDto {
   compactAt: number;
   /** Whether TorexAi may install skills it finds by itself. */
   skillsAuto: AiSkillAuto;
+  /** Whether the log of a failed deployment is sent to the default model by itself, for an explanation. */
+  explainFailures: boolean;
 }
 
 export interface AiModelDto {
@@ -540,6 +542,7 @@ export const aiSettingsSchema = z.object({
   instructions: z.string().max(AI_LIMITS.instructionsMax).optional(),
   compactAt: z.number().int().min(8_000).max(900_000).optional(),
   skillsAuto: z.enum(AI_SKILL_AUTO).optional(),
+  explainFailures: z.boolean().optional(),
 });
 export type AiSettingsInput = z.infer<typeof aiSettingsSchema>;
 

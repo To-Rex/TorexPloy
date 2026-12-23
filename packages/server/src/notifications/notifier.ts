@@ -104,7 +104,7 @@ export class Notifier {
       const reason = deployment.errorCode === null ? undefined : texts.reasons[deployment.errorCode];
       return {
         title: fill(texts.deployFailed, { app: app.name }),
-        lines: [fill(texts.project, { project }), ...(commit === null ? [] : [commit]), ...(reason === undefined ? [] : [reason]), ...(serving ? [texts.previousServing] : [])],
+        lines: [fill(texts.project, { project }), ...(commit === null ? [] : [commit]), ...(reason === undefined ? [] : [reason]), ...(serving ? [texts.previousServing] : []), ...(deployment.explanation === null ? [] : [`TorexAi: ${deployment.explanation}`])],
         detail: deployment.errorMessage,
         path: `/deployments/${deployment.id}`,
       };

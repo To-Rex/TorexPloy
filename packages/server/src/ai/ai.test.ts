@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, exist
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { API_TOKEN_PREFIX, concatZip, createZip, parseAiChart, type AiActionDto, type AiChatDetailDto, type AiChatDto, type AiEvent, type AiMessageDto, type AiSettingsDto, type AiSkillDetailDto, type AiSkillDto, type AiSkillsDto, type AiSkillSourceDto, type AiStatusDto, type ProjectDto } from '@ploy/shared';
+import { LogWriter, logPath } from '../deploy/logs.ts';
 import { uploadPath, uploadsDir } from '../deploy/uploads.ts';
 import { createHttpApp } from '../http/app.ts';
 import { generateToken } from '../lib/crypto.ts';
@@ -1510,4 +1511,36 @@ test('skills are kept by the instance administrator: the library and registries,
   await h.http(root, 'POST', `/api/ai/actions/${waiting.id}/decision`, { approve: true });
   await run.done;
   assert.equal(h.stores.skills.get('nightly-backup-check')!.installedBy, h.users.root.id);
+});
+
+test('a failed deployment is explained when the administrator asks for it, without tools and without its secrets', async () => {
+  const h = await harness();
+  const { stores, team } = h;
+  const project = stores.projects.create(team.id, 'Shop', null);
+  const app = stores.applications.create({ projectId: project.id, teamId: team.id, serverId: stores.servers.getLocal()!.id, name: 'web', slug: 'web', kind: 'web', sourceType: 'image', githubInstallationId: null, repository: null, gitUrl: null, branch: null, image: 'x', sealedHookToken: h.ctx.secrets.seal('t', 'hook') });
+  const fail = async () => {
+    const deployment = stores.deployments.create({ application: app, trigger: 'push', createdBy: null, imageTag: null });
+    const log = await LogWriter.open(logPath(h.ctx.config.dataDir, 'deployments', deployment.id), deployment.id, h.ctx.bus);
+    log.info('Error: connect ECONNREFUSED postgres://shop:hunter2secret@db:5432/shop');
+    await log.close();
+    stores.deployments.finish(deployment.id, 'failed', 'The application exited with code 1 during startup', 'crash');
+    await h.ctx.ai.explainFailure(deployment.id);
+    return stores.deployments.get(deployment.id)!;
+  };
+  await h.configure();
+  assert.equal((await fail()).explanation, null);
+  assert.equal(h.script.requests.length, 0, 'nothing is sent until it is switched on');
+
+  await h.configure({ explainFailures: true });
+  h.script.steps.push(() => ({ text: 'Baza ishlamayapti. Uni ishga tushiring.' }));
+  const explained = await fail();
+  assert.equal(explained.explanation, 'Baza ishlamayapti. Uni ishga tushiring.');
+  const request = h.script.requests[0]!;
+  assert.deepEqual(request.tools, []);
+  const sent = JSON.stringify(request.messages);
+  assert.ok(sent.includes('ECONNREFUSED') && sent.includes('exited with code 1') && !sent.includes('hunter2secret'));
+  assert.match(request.system, /locale code "uz"/, "a push is explained to the team's owner");
+
+  // The script has no more steps: the provider fails.
+  assert.equal((await fail()).explanation, null, 'a provider that fails leaves the deployment as it was');
 });

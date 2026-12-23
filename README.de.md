@@ -73,10 +73,10 @@ Spätere Updates werden im Panel mit einem Klick installiert. Von Hand: `git pul
 | | |
 |---|---|
 | **Bereitstellung** | GitHub, GitLab, Bitbucket, jede Git-URL, ein Docker-Image oder ein hochgeladener Ordner bzw. eine Zip-Datei. TorexBuilder, Dockerfile, Nixpacks, Railpack, Buildpacks und statische Seiten. Bereitstellung ohne Ausfallzeit, Health Checks, Rollback mit einem Klick, PR-Vorschauen, Docker Compose, fertige Vorlagen (n8n, Grafana, WordPress, Ghost und weitere). |
-| **Daten** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Datenbankkonsole im Browser (Tabellen, SQL-Editor, EXPLAIN), S3-kompatibler Dateispeicher, geplante Backups (auch nach S3) und Volume-Backups. |
+| **Daten** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Datenbankkonsole im Browser (Tabellen, SQL-Editor, EXPLAIN), S3-kompatibler Dateispeicher, geplante Backups (auch nach S3) und Volume-Backups. Datenbank-Backups werden wöchentlich durch eine Wiederherstellung geprüft, und das Panel selbst wird jede Nacht verschlüsselt gesichert. |
 | **Netzwerk und Überwachung** | Automatisches HTTPS über Caddy, Domains und Pfad-Routing, Build- und Laufzeit-Logs in Echtzeit, Metriken für CPU, Arbeitsspeicher, Festplatte und Netzwerk, Web-Terminal, Benachrichtigungen an Telegram, Discord, Slack und Webhooks. |
 | **KI und Automatisierung** | TorexAi (Claude, ChatGPT, Grok oder jeder OpenAI-kompatible Anbieter) mit 18 eingebauten Skills, die CLI `torex`, ein MCP-Server, API-Tokens, Cron-Jobs. |
-| **Team und Sicherheit** | Rollen und Einladungen, Passkeys, 2FA, Anmeldung mit GitHub, Audit-Log, verschlüsselte Secrets, ein eigenes Netzwerk pro Projekt, mehrere Server. |
+| **Team und Sicherheit** | Rollen und Einladungen, Passkeys, 2FA, Anmeldung mit GitHub, Audit-Log, verschlüsselte Secrets, ein eigenes Netzwerk pro Projekt, mehrere Server, dazu ein eigener Build-Server für schwächere. |
 
 Details zu jedem Punkt: [docs/FEATURES.md](docs/FEATURES.md), auf Usbekisch.
 

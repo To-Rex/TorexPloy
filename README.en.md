@@ -71,10 +71,10 @@ Later updates are installed from the panel with one button. By hand: `git pull &
 | | |
 |---|---|
 | **Deploy** | GitHub, GitLab, Bitbucket, any Git URL, a Docker image, or a dropped folder or zip. TorexBuilder, Dockerfile, Nixpacks, Railpack, buildpacks and static sites. Zero-downtime deploys, health checks, one-click rollback, PR previews, Docker Compose, ready-made templates (n8n, Grafana, WordPress, Ghost and more). |
-| **Data** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. A database console in the browser (tables, SQL editor, EXPLAIN), S3-compatible file storage, scheduled backups (to S3 as well) and volume backups. |
+| **Data** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. A database console in the browser (tables, SQL editor, EXPLAIN), S3-compatible file storage, scheduled backups (to S3 as well) and volume backups. Database backups are proven every week by restoring one, and the panel itself is backed up, encrypted, every night. |
 | **Network and monitoring** | Automatic HTTPS through Caddy, domains and path routing, live build and runtime logs, CPU, memory, disk and network metrics, a web terminal, notifications to Telegram, Discord, Slack and webhooks. |
 | **AI and automation** | TorexAi (Claude, ChatGPT, Grok or any OpenAI-compatible provider) with 18 built-in skills, the `torex` CLI, an MCP server, API tokens, cron jobs. |
-| **Team and security** | Roles and invitations, passkeys, 2FA, sign-in with GitHub, an audit log, encrypted secrets, a separate network per project, multiple servers. |
+| **Team and security** | Roles and invitations, passkeys, 2FA, sign-in with GitHub, an audit log, encrypted secrets, a separate network per project, multiple servers, and a separate build server for small ones. |
 
 Details of each: [docs/FEATURES.md](docs/FEATURES.md), in Uzbek.
 

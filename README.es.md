@@ -73,10 +73,10 @@ Las actualizaciones posteriores se instalan desde el panel con un botón. A mano
 | | |
 |---|---|
 | **Despliegue** | GitHub, GitLab, Bitbucket, cualquier URL de Git, una imagen de Docker, o una carpeta o un zip arrastrados. TorexBuilder, Dockerfile, Nixpacks, Railpack, buildpacks y sitios estáticos. Despliegues sin interrupciones, comprobaciones de salud, vuelta atrás con un clic, vistas previas de PR, Docker Compose, plantillas listas para usar (n8n, Grafana, WordPress, Ghost y más). |
-| **Datos** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Consola de base de datos en el navegador (tablas, editor SQL, EXPLAIN), almacenamiento de archivos compatible con S3, copias de seguridad programadas (también a S3) y copias de volúmenes. |
+| **Datos** | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, RabbitMQ, MinIO, ClickHouse. Consola de base de datos en el navegador (tablas, editor SQL, EXPLAIN), almacenamiento de archivos compatible con S3, copias de seguridad programadas (también a S3) y copias de volúmenes. Cada semana se comprueba una copia de la base de datos restaurándola, y el propio panel se guarda cifrado cada noche. |
 | **Red y monitorización** | HTTPS automático mediante Caddy, dominios y enrutamiento por ruta, registros de compilación y de ejecución en vivo, métricas de CPU, memoria, disco y red, terminal web, notificaciones a Telegram, Discord, Slack y webhooks. |
 | **IA y automatización** | TorexAi (Claude, ChatGPT, Grok o cualquier proveedor compatible con OpenAI) con 18 habilidades integradas, la CLI `torex`, un servidor MCP, tokens de API, tareas cron. |
-| **Equipo y seguridad** | Roles e invitaciones, passkeys, 2FA, inicio de sesión con GitHub, registro de auditoría, secretos cifrados, una red separada por proyecto, varios servidores. |
+| **Equipo y seguridad** | Roles e invitaciones, passkeys, 2FA, inicio de sesión con GitHub, registro de auditoría, secretos cifrados, una red separada por proyecto, varios servidores y un servidor de compilación aparte para los más pequeños. |
 
 Los detalles de cada una: [docs/FEATURES.md](docs/FEATURES.md), en uzbeko.
 

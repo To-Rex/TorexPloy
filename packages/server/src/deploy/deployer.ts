@@ -17,6 +17,8 @@
  */
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { isTerminalDeployment, type DeploymentTrigger } from '@ploy/shared';
 import { buildWorkDir, checkout, cloneUrl } from '../build/git.ts';
 import { runBuild, settingsOf, type DeployPlan } from '../build/index.ts';
@@ -324,6 +326,7 @@ export class Deployer {
     let switched = false;
     let stoppedPrevious = false;
     let builtImage: string | null = null;
+    let failed: (() => void) | undefined;
     const previous = app?.activeDeploymentId == null ? undefined : stores.deployments.get(app.activeDeploymentId);
 
     try {
@@ -507,12 +510,17 @@ export class Deployer {
       }
       if (app !== undefined) this.restoreAppStatus(app.id);
       this.emitDeployment(queued.id);
-      if (!cancelled) this.ctx.notifier.deploymentFinished(queued.id);
+      if (!cancelled) {
+        // The message waits for the explanation, when one is made, so that both arrive as one.
+        const settled = queued.id;
+        failed = () => void this.ctx.ai.explainFailure(settled).then(() => this.ctx.notifier.deploymentFinished(settled));
+      }
     } finally {
       this.reportCommitStatus(queued.id);
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
       await rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
       await log.close();
+      failed?.();
       this.running.delete(queued.applicationId);
       this.tick();
     }
@@ -542,9 +550,10 @@ export class Deployer {
     const registries = stores.registries.listForTeam(app.teamId);
     log.mask(registries.map((registry) => registry.password));
     stores.deployments.setStatus(deployment.id, 'building');
+    const builder = await this.builderFor(app, log);
     const { plan, durationMs } = await runBuild({
       settings: settingsOf(app),
-      dockerHost: docker.dockerHost,
+      dockerHost: (builder ?? docker).dockerHost,
       contextDir,
       scratchDir,
       imageTag: image,
@@ -565,9 +574,52 @@ export class Deployer {
       },
       onOutput: (line) => log.write(line, 'stdout'),
     });
-    stores.deployments.setImage(deployment.id, image, durationMs);
     log.info(`✓ Built in ${(durationMs / 1000).toFixed(1)}s`);
+    if (builder !== null) await this.moveImage(image, builder, docker, log, signal);
+    stores.deployments.setImage(deployment.id, image, durationMs);
     return { image, plan };
+  }
+
+  /** The Docker of the server that builds for the application's own; null when it builds there itself. */
+  private async builderFor(app: ApplicationRecord, log: LogWriter): Promise<DockerClient | null> {
+    const { servers } = this.ctx.stores;
+    const target = servers.get(app.serverId)!;
+    const builder = target.buildServerId === null ? undefined : servers.get(target.buildServerId);
+    if (builder === undefined) return null;
+    // The shared host may name a build server of one team; the code and variables of another never go there.
+    if (builder.teamId !== null && builder.teamId !== app.teamId) return null;
+    // Said, not worked around: the build server exists because this one is too small to build.
+    if (builder.status !== 'ready') throw new AppError('server_unreachable', `The build server ${builder.name} is not ready. Bring it back, or choose another one on the page of ${target.name}`);
+    if (builder.dockerInfo !== null && target.dockerInfo !== null && builder.dockerInfo.arch !== target.dockerInfo.arch) {
+      throw new AppError('bad_request', `The build server ${builder.name} is ${builder.dockerInfo.arch} and ${target.name} is ${target.dockerInfo.arch}: an image built there would not start here`);
+    }
+    log.info(`Building on ${builder.name}`);
+    return this.ctx.connections.docker(builder.id);
+  }
+
+  /**
+   * Take a built image to the server that runs it, straight from one Docker to the other; no registry is involved.
+   * shortcut: every layer travels every time, upgrade by a registry between the two when images are large and links slow.
+   */
+  private async moveImage(image: string, from: DockerClient, to: DockerClient, log: LogWriter, signal: AbortSignal): Promise<void> {
+    const started = Date.now();
+    let bytes = 0;
+    const counted = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        callback(null, chunk);
+      },
+    });
+    try {
+      log.info('Moving the image to the server that runs it');
+      await Promise.all([pipeline(await from.saveImage(image, signal), counted, { signal }), to.loadImage(counted, signal)]);
+      if ((await to.inspectImage(image)) === null) throw new AppError('bad_request', `The image ${image} did not arrive from the build server`);
+      log.info(`✓ Moved ${humanBytes(bytes)} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    } finally {
+      counted.destroy();
+      // The build cache stays there; the image itself is of no use on that server.
+      await from.removeImage(image).catch(() => false);
+    }
   }
 
   /** FETCH for repository sources: a shallow checkout of the branch head or the pushed commit. */

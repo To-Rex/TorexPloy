@@ -144,19 +144,35 @@ await step('a terminal opens over WebSocket, resizes and reports the exit code',
   assert.equal(exit, 7);
 });
 
-await step('a Node application is built from an uploaded archive', async () => {
-  const { application: app } = await create(project.id, { name: 'node', serverId: local.id, source: { type: 'upload' }, port: 3000 });
-  await api('POST', `/api/applications/${app.id}/domains`, { host: 'node.live.example.com', https: false });
+/** A Node application from an uploaded archive, on `server`. */
+async function nodeApp(name: string, server: ServerDto, buildType = 'torex'): Promise<ApplicationDto> {
+  const { application: app } = await create(project.id, { name, serverId: server.id, source: { type: 'upload' }, port: 3000 });
+  await api('PATCH', `/api/applications/${app.id}`, { buildType });
+  await api('POST', `/api/applications/${app.id}/domains`, { host: `${name}.live.example.com`, https: false });
   const text = (value: string): Uint8Array => new TextEncoder().encode(value);
   const archive = concatZip(
     await createZip([
       { path: 'package.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', private: true, scripts: { start: 'node server.js' } })) },
+      { path: 'package-lock.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'live', version: '1.0.0' } } })) },
       { path: 'server.js', data: text(`require('http').createServer((_q, r) => r.end('built ' + process.version)).listen(process.env.PORT || 3000, '0.0.0.0');`) },
     ]),
   );
   const { deployment } = await api<{ deployment: DeploymentDto }>('POST', `/api/applications/${app.id}/upload?name=live.zip`, undefined, archive);
   await deployed(app, deployment.id);
+  return app;
+}
+
+await step('a Node application is built from an uploaded archive', async () => {
+  await nodeApp('node', local);
   return until('the built application', 30, () => /^built v\d+/.exec(visit('node.live.example.com', null))?.[0]);
+});
+
+await step('the other builders make the same application run: Railpack, Nixpacks, Heroku and Paketo buildpacks', async () => {
+  const builders = ['railpack', 'nixpacks', 'heroku', 'paketo'];
+  await Promise.all(builders.map((type) => nodeApp(type, local, type)));
+  const versions = [];
+  for (const type of builders) versions.push(`${type} ${await until(`the ${type} application`, 30, () => /^built (v\d+)/.exec(visit(`${type}.live.example.com`, null))?.[1])}`);
+  return versions.join(', ');
 });
 
 await step(`an archive of ${UPLOAD_MB} MB is received`, async () => {
@@ -237,6 +253,18 @@ const remote = await step('an application runs on every one of them and answers 
     }),
   ),
 );
+
+if (machines.length > 0) await step('a server has its application built on another one and receives only the image', async () => {
+  const { machine, server } = machines[0]!;
+  await api('PATCH', `/api/servers/${server.id}`, { buildServerId: local.id });
+  const app = await nodeApp('moved', server);
+  await until('the application', 30, () => /^built v\d+/.test(visit('moved.live.example.com', machine)));
+  const images = (args: string[]): string[] => docker(...args, 'images', '--format', '{{.Repository}}').split('\n').filter((name) => name.includes(app.slug));
+  assert.equal(images([]).length, 0, 'the image stayed on the build server');
+  assert.equal(images(['exec', machine, 'docker']).length, 1);
+  assert.equal(docker('exec', machine, 'docker', 'images', '--format', '{{.Repository}}').includes('node'), false, 'it was built on the server that runs it');
+  await api('PATCH', `/api/servers/${server.id}`, { buildServerId: null });
+});
 
 if (remote.length > 0) await step('a terminal works through the SSH tunnel', async () => void assert.equal((await terminal(remote[0]!, ['echo far-$((20 + 3))\n'], /far-23/)).exit, 7));
 

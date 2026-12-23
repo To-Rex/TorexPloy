@@ -254,6 +254,8 @@ export const updateServerSchema = z.object({
   username: sshUsernameSchema.optional(),
   /** New credentials; omitted keeps the current key. `key` generates a fresh panel key. */
   auth: serverAuthSchema.optional(),
+  /** The server that builds images for this one; null builds them here. */
+  buildServerId: z.string().min(1).max(64).nullable().optional(),
 });
 export type UpdateServerInput = z.infer<typeof updateServerSchema>;
 

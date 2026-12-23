@@ -8,12 +8,12 @@ import { Card } from '../../components/Frame.tsx';
 import { usePageMeta } from '../../components/PageMeta.tsx';
 import { Status } from '../../components/Status.tsx';
 import { RelativeTime } from '../../components/Time.tsx';
-import { Badge, Button, Callout, Field, Input, Skeleton } from '../../components/ui.tsx';
+import { Badge, Button, Callout, Field, Input, Select, Skeleton } from '../../components/ui.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { api, ApiError } from '../../lib/api.ts';
 import { errorText, fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useBootstrap, useRole, useServer, useServerDocker } from '../../lib/queries.ts';
+import { keys, useBootstrap, useRole, useServer, useServerDocker, useServers } from '../../lib/queries.ts';
 import { ServerContainers } from './ServerContainers.tsx';
 import { validate } from '../../lib/validate.ts';
 import { NotFound } from '../../app/RouteError.tsx';
@@ -54,6 +54,8 @@ export function ServerPage() {
     success: (result) => t(m.servers.cleanupDone, { size: formatBytes(result.reclaimedBytes) }),
   });
   const update = useAction((input: UpdateServerInput) => api.patch(`/api/servers/${serverId}`, input), { invalidate, inlineErrors: true, onSuccess: () => setEditing(false) });
+  const servers = useServers();
+  const buildOn = useAction((buildServerId: string | null) => api.patch(`/api/servers/${serverId}`, { buildServerId } satisfies UpdateServerInput), { invalidate, success: m.servers.buildOnSaved });
   const remove = useAction(() => api.delete(`/api/servers/${serverId}`), { success: m.servers.deleted, invalidate: [keys.servers], onSuccess: () => void navigate('/servers') });
 
   if (server.isError) return <NotFound />;
@@ -64,7 +66,10 @@ export function ServerPage() {
   // The manual step only matters while the key is not on the server yet: never verified, or SSH refused the key.
   const needsKey = data.kind === 'ssh' && authorizeCommand !== null && (data.status === 'pending' || data.statusReason === 'ssh_auth');
 
-  const canSeeContainers = data.status === 'ready' && (data.kind === 'local' ? bootstrap.data?.user?.isInstanceAdmin === true : role === 'admin' || role === 'owner');
+  const canManage = data.kind === 'local' ? bootstrap.data?.user?.isInstanceAdmin === true : role === 'admin' || role === 'owner';
+  const canSeeContainers = data.status === 'ready' && canManage;
+  // Only servers whose images would start here: the same type of processor, or one not known yet.
+  const builders = (servers.data ?? []).filter((item) => item.id !== serverId && (item.id === data.buildServerId || item.docker === null || data.docker === null || item.docker.arch === data.docker.arch));
 
   return (
     <div className="page">
@@ -185,6 +190,20 @@ export function ServerPage() {
             {data.status !== 'pending' && (
               <Card title={m.monitoring.serverTitle} description={m.monitoring.serverHint}>
                 <HostCharts serverId={serverId} />
+              </Card>
+            )}
+
+            {canManage && builders.length > 0 && (
+              <Card title={m.servers.buildOn} description={m.servers.buildOnHint}>
+                <Select aria-label={m.servers.buildOn} value={data.buildServerId ?? ''} disabled={buildOn.isPending} onChange={(event) => buildOn.mutate(event.target.value === '' ? null : event.target.value)}>
+                  <option value="">{m.servers.buildHere}</option>
+                  {builders.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                      {item.docker !== null && ` (${item.docker.cpus} CPU, ${formatBytes(item.docker.memoryBytes)})`}
+                    </option>
+                  ))}
+                </Select>
               </Card>
             )}
 

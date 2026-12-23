@@ -163,6 +163,7 @@ export function serverDto(ctx: Context, server: ServerRecord): ServerDto {
         ? null
         : { version: server.dockerInfo.version, os: server.dockerInfo.os, arch: server.dockerInfo.arch, cpus: server.dockerInfo.cpus, memoryBytes: server.dockerInfo.memoryBytes },
     proxy: server.proxyInfo === null ? null : { running: server.proxyInfo.running, version: server.proxyInfo.version },
+    buildServerId: server.buildServerId,
     applicationCount: usage.applications,
     serviceCount: usage.services,
     lastSeenAt: server.lastSeenAt,
@@ -241,6 +242,7 @@ export function deploymentDto(deployment: DeploymentRecord, app: ApplicationReco
     isActive,
     errorMessage: deployment.errorMessage,
     errorCode: deployment.errorCode,
+    explanation: deployment.explanation,
     sourceDeploymentId: deployment.sourceDeploymentId,
     createdBy: deployment.createdBy === null ? null : { id: deployment.createdBy, name: deployment.createdByName ?? 'Deleted user' },
     startedAt: deployment.startedAt,
