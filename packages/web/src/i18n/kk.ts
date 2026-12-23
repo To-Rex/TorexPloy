@@ -1049,6 +1049,7 @@ export const kk: Messages = {
       'application.crashed': 'Қолданба қайта-қайта құлап жатыр',
       'backup.failed': 'Сақтық көшірме жасалмады',
       'server.offline': 'Сервермен байланыс үзілді немесе қалпына келді',
+      'server.resources': 'Сервер ресурстары таусылып барады',
     },
     eventHints: {
       'deployment.failed': 'Қате себебімен және логқа сілтемемен.',
@@ -1056,6 +1057,7 @@ export const kk: Messages = {
       'application.crashed': 'Бір қолданба үшін 30 минутта бір реттен жиі келмейді.',
       'backup.failed': 'Жоспарлы және қолмен жасалған сақтық көшірмелер.',
       'server.offline': 'Сервер жауап бермей қалғанда және қайта қосылғанда.',
+      'server.resources': 'Диск 90%-дан асқанда немесе бір апта ішінде толатын болғанда, жад немесе процессор 15 минут толық бос болмағанда.',
     },
     eventShort: {
       'deployment.failed': 'сәтсіз орналастыру',
@@ -1063,6 +1065,7 @@ export const kk: Messages = {
       'application.crashed': 'құлау',
       'backup.failed': 'сақтық көшірме',
       'server.offline': 'сервер байланысы',
+      'server.resources': 'сервер ресурстары',
     },
     lastOk: 'Жеткізілді',
     lastFailed: 'Жеткізілмеді',

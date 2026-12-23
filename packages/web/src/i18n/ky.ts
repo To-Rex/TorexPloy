@@ -1049,6 +1049,7 @@ export const ky: Messages = {
       'application.crashed': 'Колдонмо кайра-кайра кулап жатат',
       'backup.failed': 'Камдык көчүрмө алынган жок',
       'server.offline': 'Сервер менен байланыш үзүлдү же калыбына келди',
+      'server.resources': 'Сервердин ресурстары түгөнүп баратат',
     },
     eventHints: {
       'deployment.failed': 'Катанын себеби жана логго шилтеме менен.',
@@ -1056,6 +1057,7 @@ export const ky: Messages = {
       'application.crashed': 'Бир колдонмо үчүн 30 мүнөттө бир жолудан көп келбейт.',
       'backup.failed': 'Пландалган жана кол менен алынган камдык көчүрмөлөр.',
       'server.offline': 'Сервер жооп бербей калганда жана кайра туташканда.',
+      'server.resources': 'Диск 90% дан ашканда же бир жуманын ичинде тола турган болгондо, эс тутум же процессор 15 мүнөт толук бош эмес болгондо.',
     },
     eventShort: {
       'deployment.failed': 'ийгиликсиз жайгаштыруу',
@@ -1063,6 +1065,7 @@ export const ky: Messages = {
       'application.crashed': 'кулоо',
       'backup.failed': 'камдык көчүрмө',
       'server.offline': 'сервер байланышы',
+      'server.resources': 'сервер ресурстары',
     },
     lastOk: 'Жеткирилди',
     lastFailed: 'Жеткирилген жок',

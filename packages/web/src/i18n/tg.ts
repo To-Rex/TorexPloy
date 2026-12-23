@@ -1049,6 +1049,7 @@ export const tg: Messages = {
       'application.crashed': 'Барнома такрор ба такрор аз кор мемонад',
       'backup.failed': 'Нусхаи эҳтиётӣ гирифта нашуд',
       'server.offline': 'Алоқа бо сервер қатъ ё барқарор шуд',
+      'server.resources': 'Захираҳои сервер тамом шуда истодаанд',
     },
     eventHints: {
       'deployment.failed': 'Бо сабаби хато ва пайванд ба лог.',
@@ -1056,6 +1057,7 @@ export const tg: Messages = {
       'application.crashed': 'Барои як барнома на бештар аз як бор дар 30 дақиқа.',
       'backup.failed': 'Нусхаҳои эҳтиётии нақшавӣ ва дастӣ.',
       'server.offline': 'Вақте ки сервер ҷавоб доданро бас мекунад ва вақте ки дубора пайваст мешавад.',
+      'server.resources': 'Вақте ки диск аз 90% зиёд пур мешавад ё дар давоми як ҳафта пур мешавад, вақте ки хотира ё протсессор 15 дақиқа пурра банд аст.',
     },
     eventShort: {
       'deployment.failed': 'ҷойгиркунии ноком',
@@ -1063,6 +1065,7 @@ export const tg: Messages = {
       'application.crashed': 'аз кор мондан',
       'backup.failed': 'нусхаи эҳтиётӣ',
       'server.offline': 'алоқа бо сервер',
+      'server.resources': 'захираҳои сервер',
     },
     lastOk: 'Расонида шуд',
     lastFailed: 'Расонида нашуд',

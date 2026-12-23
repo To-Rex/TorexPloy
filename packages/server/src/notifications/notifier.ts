@@ -15,6 +15,7 @@ import type { Context } from '../context.ts';
 import { publicBaseUrl } from '../github/app.ts';
 import { errorMessage } from '../lib/errors.ts';
 import type { ApplicationRecord, NotificationChannelRecord, ServerRecord, ServiceRecord, VolumeRecord } from '../store/index.ts';
+import type { ResourceAlert } from '../metrics/alerts.ts';
 import { fill, MESSAGES, type MessageTexts } from './messages.ts';
 
 export interface Message {
@@ -153,6 +154,16 @@ export class Notifier {
   serverRecovered(server: ServerRecord): void {
     this.recent.delete(`offline:${server.id}`);
     this.dispatch(server.teamId, 'server.offline', null, (texts) => ({ title: fill(texts.serverRecovered, { server: server.name }), lines: [], detail: null, path: `/servers/${server.id}` }));
+  }
+
+  /** A server is running out of something; {@link ResourceAlerts} decides when that is worth a message. */
+  serverResources(server: ServerRecord, kind: ResourceAlert, values: Record<string, string>): void {
+    this.dispatch(server.teamId, 'server.resources', null, (texts) => ({
+      title: fill({ disk_full: texts.diskFull, disk_filling: texts.diskFilling, memory: texts.memoryBusy, cpu: texts.cpuBusy }[kind], { server: server.name, ...values }),
+      lines: kind === 'disk_full' || kind === 'disk_filling' ? [texts.diskHint] : [],
+      detail: null,
+      path: `/servers/${server.id}`,
+    }));
   }
 
   /** Send a test message right now; resolves with the delivery error, or null on success. */

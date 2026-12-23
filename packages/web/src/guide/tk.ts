@@ -932,7 +932,7 @@ export const guide: GuideContent = {
                 },
                 {
                   title: 'Wakalar',
-                  text: 'Haýsy wakalar barada habar gelsin: ýerleşdiriş üstünlikli/şowsuz, programma işden çykdy (crash-loop), ätiýaçlyk nusgasynyň ýalňyşlygy, serwer bilen baglanyşyk kesildi.',
+                  text: 'Haýsy wakalar barada habar gelsin: ýerleşdiriş üstünlikli/şowsuz, programma işden çykdy (crash-loop), ätiýaçlyk nusgasynyň ýalňyşlygy, serwer bilen baglanyşyk kesildi, serwer resurslary gutaryp barýar (disk, ýat, prosessor).',
                 },
                 {
                   title: 'Synag',

@@ -773,6 +773,11 @@ yuboradi. Yetkazish asosiy amalni hech qachon to'xtatmaydi; oxirgi natija kanald
 ko'rinadi. Takrorlanuvchi signallar (crash-loop, uzilib-ulanayotgan server) 30 daqiqada bir marta yuboriladi.
 O'z-o'zini tiklash (reconciler restart) muvaffaqiyati xabar qilinmaydi, xatosi qilinadi.
 
+Server resurslari (`metrics/alerts.ts`, har 5 daqiqada, hodisa `server.resources`): saqlangan oʻlchovlardan oʻqiladi.
+Disk bashorati eng kichik kvadratlar toʻgʻri chizigʻi, 7 kunlik soatlik nuqtalar boʻyicha; tarix ikkiga boʻlinib,
+sekinroq oʻsgan yarmi olinadi, shuning uchun bitta katta build yolgʻon ogohlantirish bermaydi. Bir kundan kam tarixda
+bashorat qilinmaydi. Yuborilganlari `settings` dagi `metrics.alerts_sent` da: panel qayta ishga tushsa takrorlanmaydi.
+
 ### 7.2 Zaxira nusxalar va S3
 
 Zaxira nusxa avval serverga yoziladi, so'ng servisga tanlangan S3 manziliga oqim bilan yuklanadi (AWS S3,

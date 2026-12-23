@@ -15,6 +15,11 @@ export interface MessageTexts {
   backupFailed: string;
   serverOffline: string;
   serverRecovered: string;
+  diskFull: string;
+  diskFilling: string;
+  diskHint: string;
+  memoryBusy: string;
+  cpuBusy: string;
   project: string;
   open: string;
   testTitle: string;
@@ -33,6 +38,11 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     backupFailed: '❌ {service}: zaxira nusxa olinmadi',
     serverOffline: '🔌 {server} serveri bilan aloqa uzildi',
     serverRecovered: '✅ {server} serveri yana aloqada',
+    diskFull: '💽 {server}: disk {percent}% toʻldi, {free} GB qoldi',
+    diskFilling: '📈 {server}: disk shu surʼatda taxminan {days} kunda toʻladi (hozir {percent}%)',
+    diskHint: 'Ishlatilmayotgan image va build keshini server sahifasidagi “Tozalash” oʻchiradi.',
+    memoryBusy: '🧠 {server}: xotira {minutes} daqiqadan beri {percent}% band',
+    cpuBusy: '🔥 {server}: protsessor {minutes} daqiqadan beri {percent}% band',
     project: 'Loyiha: {project}',
     open: 'Panelda ochish',
     testTitle: '🔔 TorexPloy: sinov xabari',
@@ -62,6 +72,11 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     backupFailed: '❌ {service}: резервная копия не создана',
     serverOffline: '🔌 Сервер {server} перестал отвечать',
     serverRecovered: '✅ Сервер {server} снова на связи',
+    diskFull: '💽 {server}: диск заполнен на {percent}%, осталось {free} ГБ',
+    diskFilling: '📈 {server}: при таком темпе диск заполнится примерно через {days} дн. (сейчас {percent}%)',
+    diskHint: 'Неиспользуемые образы и кэш сборки удаляет «Очистить» на странице сервера.',
+    memoryBusy: '🧠 {server}: память занята на {percent}% уже {minutes} мин.',
+    cpuBusy: '🔥 {server}: процессор загружен на {percent}% уже {minutes} мин.',
     project: 'Проект: {project}',
     open: 'Открыть в панели',
     testTitle: '🔔 TorexPloy: тестовое сообщение',
@@ -91,6 +106,11 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     backupFailed: '❌ {service}: backup failed',
     serverOffline: '🔌 Server {server} stopped responding',
     serverRecovered: '✅ Server {server} is back',
+    diskFull: '💽 {server}: the disk is {percent}% full, {free} GB left',
+    diskFilling: '📈 {server}: at this pace the disk will be full in about {days} days (now {percent}%)',
+    diskHint: '“Clean up” on the server’s page removes unused images and build cache.',
+    memoryBusy: '🧠 {server}: memory has been {percent}% in use for {minutes} minutes',
+    cpuBusy: '🔥 {server}: the processor has been {percent}% busy for {minutes} minutes',
     project: 'Project: {project}',
     open: 'Open in the panel',
     testTitle: '🔔 TorexPloy: test message',

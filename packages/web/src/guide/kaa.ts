@@ -932,7 +932,7 @@ export const guide: GuideContent = {
                 },
                 {
                   title: 'Hádiyseler',
-                  text: 'Qaysı hádiyseler haqqında xabar kelsin: ornalastırıw tabıslı/sátsiz, qosımsha qulaǵan (crash-loop), rezerv nusqa qátesi, server úzildi.',
+                  text: 'Qaysı hádiyseler haqqında xabar kelsin: ornalastırıw tabıslı/sátsiz, qosımsha qulaǵan (crash-loop), rezerv nusqa qátesi, server úzildi, server resursları tawsılıp baratır (disk, yad, processor).',
                 },
                 {
                   title: 'Sınaw',

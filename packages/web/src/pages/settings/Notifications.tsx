@@ -51,7 +51,7 @@ const emptyDraft = (locale: Locale): Draft => ({
   name: '',
   kind: 'telegram',
   locale,
-  events: ['deployment.failed', 'application.crashed', 'backup.failed', 'server.offline'],
+  events: ['deployment.failed', 'application.crashed', 'backup.failed', 'server.offline', 'server.resources'],
   botToken: '',
   chatId: '',
   url: '',

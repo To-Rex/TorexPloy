@@ -186,7 +186,7 @@ export const NOTIFICATION_KINDS = ['telegram', 'discord', 'slack', 'webhook'] as
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /** Events a notification channel can subscribe to. */
-export const NOTIFICATION_EVENTS = ['deployment.failed', 'deployment.succeeded', 'application.crashed', 'backup.failed', 'server.offline'] as const;
+export const NOTIFICATION_EVENTS = ['deployment.failed', 'deployment.succeeded', 'application.crashed', 'backup.failed', 'server.offline', 'server.resources'] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
 export const METRIC_RANGES = ['1h', '6h', '24h', '7d'] as const;

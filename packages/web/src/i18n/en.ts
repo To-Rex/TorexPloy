@@ -947,6 +947,7 @@ export const en: Messages = {
       'application.crashed': 'An app keeps crashing',
       'backup.failed': 'A backup failed',
       'server.offline': 'A server went down or came back',
+      'server.resources': 'A server is running out of resources',
     },
     eventHints: {
       'deployment.failed': 'With the reason and a link to the log.',
@@ -954,6 +955,7 @@ export const en: Messages = {
       'application.crashed': 'At most once every 30 minutes per app.',
       'backup.failed': 'Scheduled and manual backups.',
       'server.offline': 'When a server stops responding and when it is back.',
+      'server.resources': 'When a disk is 90% full or will be within a week, and when memory or the processor is fully busy for 15 minutes.',
     },
     eventShort: {
       'deployment.failed': 'failed deploys',
@@ -961,6 +963,7 @@ export const en: Messages = {
       'application.crashed': 'crashes',
       'backup.failed': 'backups',
       'server.offline': 'server status',
+      'server.resources': 'server resources',
     },
     lastOk: 'Delivered',
     lastFailed: 'Not delivered',

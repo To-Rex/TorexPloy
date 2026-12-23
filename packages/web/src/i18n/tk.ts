@@ -1049,6 +1049,7 @@ export const tk: Messages = {
       'application.crashed': 'Programma yzly-yzyna ýykylýar',
       'backup.failed': 'Ätiýaçlyk nusgasy alynmady',
       'server.offline': 'Serwer bilen aragatnaşyk kesildi ýa-da dikeldi',
+      'server.resources': 'Serwer resurslary gutaryp barýar',
     },
     eventHints: {
       'deployment.failed': 'Ýalňyşlygyň sebäbi we loga salgylanma bilen.',
@@ -1056,6 +1057,7 @@ export const tk: Messages = {
       'application.crashed': 'Bir programma üçin 30 minutda bir gezekden köp gelmeýär.',
       'backup.failed': 'Meýilleşdirilen we el bilen alnan ätiýaçlyk nusgalary.',
       'server.offline': 'Serwer jogap bermän galanda we gaýtadan birikende.',
+      'server.resources': 'Disk 90%-den geçende ýa-da bir hepdäniň içinde doljak bolanda, ýat ýa-da prosessor 15 minut doly meşgul bolanda.',
     },
     eventShort: {
       'deployment.failed': 'şowsuz ýerleşdiriş',
@@ -1063,6 +1065,7 @@ export const tk: Messages = {
       'application.crashed': 'ýykylma',
       'backup.failed': 'ätiýaçlyk nusgasy',
       'server.offline': 'serwer aragatnaşygy',
+      'server.resources': 'serwer resurslary',
     },
     lastOk: 'Gowşuryldy',
     lastFailed: 'Gowşurylmady',

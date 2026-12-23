@@ -1049,6 +1049,7 @@ export const kaa: Messages = {
       'application.crashed': 'Qosımsha qayta-qayta isten shıǵıp atır',
       'backup.failed': 'Rezerv nusqa alınbadı',
       'server.offline': 'Server menen baylanıs úzildi yamasa tiklendi',
+      'server.resources': 'Server resursları tawsılıp baratır',
     },
     eventHints: {
       'deployment.failed': 'Qáte sebebi hám logqa silteme menen.',
@@ -1056,6 +1057,7 @@ export const kaa: Messages = {
       'application.crashed': 'Bir qosımsha ushın 30 minutta bir retten artıq kelmeydi.',
       'backup.failed': 'Rejelestirilgen hám qolda alınǵan rezerv nusqalar.',
       'server.offline': 'Server juwap bermey qalǵanda hám qayta jalǵanǵanda.',
+      'server.resources': 'Disk 90% ten asqanda yamasa bir hápte ishinde tolatuǵın bolǵanda, yad yamasa processor 15 minut tolıq bánt bolǵanda.',
     },
     eventShort: {
       'deployment.failed': 'sátsiz ornalastırıw',
@@ -1063,6 +1065,7 @@ export const kaa: Messages = {
       'application.crashed': 'isten shıǵıw',
       'backup.failed': 'rezerv nusqa',
       'server.offline': 'server baylanısı',
+      'server.resources': 'server resursları',
     },
     lastOk: 'Jetkerildi',
     lastFailed: 'Jetkerilmedi',

@@ -1389,6 +1389,15 @@ INSERT INTO users_v21 (id, email, name, password_hash, avatar_url, locale, theme
 DROP TABLE users;
 ALTER TABLE users_v21 RENAME TO users;
 `,
+  },  {
+    version: 22,
+    name: 'resource-alerts',
+    sql: `
+-- Whoever asked to hear about trouble with servers also hears that one is running out of disk, memory or processor.
+UPDATE notification_channels SET events = json_insert(events, '$[#]', 'server.resources')
+ WHERE EXISTS (SELECT 1 FROM json_each(events) WHERE value = 'server.offline')
+   AND NOT EXISTS (SELECT 1 FROM json_each(events) WHERE value = 'server.resources');
+`,
   },
 ];
 

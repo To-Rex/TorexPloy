@@ -23,6 +23,7 @@ import { errorMessage } from './lib/errors.ts';
 import { createLogger } from './lib/logger.ts';
 import { eachLimit } from './lib/pool.ts';
 import { Secrets } from './lib/secrets.ts';
+import { ResourceAlerts } from './metrics/alerts.ts';
 import { MetricsCollector } from './metrics/collector.ts';
 import { Notifier } from './notifications/notifier.ts';
 import { PreviewManager } from './previews/manager.ts';
@@ -68,6 +69,7 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   ctx.github = new GithubApp(ctx);
   ctx.gitProviders = new GitProviders(ctx);
   ctx.metrics = new MetricsCollector(ctx);
+  ctx.alerts = new ResourceAlerts(ctx);
   ctx.domains = new DomainChecker(ctx);
   ctx.cron = new CronRunner(ctx);
   ctx.maintenance = new Maintenance(ctx);
@@ -86,6 +88,7 @@ function schedule(ctx: Context): Scheduler {
   const scheduler = new Scheduler(ctx.logger);
   const minute = 60_000;
   scheduler.every('metrics', 15_000, () => ctx.metrics.collect(), 5_000);
+  scheduler.every('alerts', 5 * minute, () => ctx.alerts.check(), 3 * minute);
   scheduler.every('servers', 30_000, () => ctx.servers.refresh());
   scheduler.every('reconcile', minute, () => ctx.reconciler.reconcileAll(), 20_000);
   scheduler.every('cron', 15_000, () => ctx.cron.tick());

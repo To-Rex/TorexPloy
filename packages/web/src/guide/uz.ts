@@ -495,7 +495,7 @@ export const guide: GuideContent = {
               type: "steps",
               items: [
                 { title: "Kanal qoʻshish", text: "Tur (Telegram bot tokeni va chat ID; Discord/Slack webhook URL; oʻz webhook’ingiz) va xabar tili." },
-                { title: "Hodisalar", text: "Qaysi hodisalar kelsin: joylashtirish muvaffaqiyatli/xato, ilova qulagan (crash-loop), zaxira nusxa xatosi, server uzildi." },
+                { title: "Hodisalar", text: "Qaysi hodisalar kelsin: joylashtirish muvaffaqiyatli/xato, ilova qulagan (crash-loop), zaxira nusxa xatosi, server uzildi, server resurslari tugayapti (disk, xotira, protsessor)." },
                 { title: "Sinash", text: "«Saqlash va sinash» test xabar yuboradi; oxirgi yuborish holati roʻyxatda koʻrinadi." },
               ],
             },

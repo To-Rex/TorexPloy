@@ -955,6 +955,7 @@ export const ru: Messages = {
       'application.crashed': 'Приложение постоянно падает',
       'backup.failed': 'Резервная копия не создана',
       'server.offline': 'Сервер пропал или вернулся',
+      'server.resources': 'Ресурсы сервера заканчиваются',
     },
     eventHints: {
       'deployment.failed': 'С причиной ошибки и ссылкой на лог.',
@@ -962,6 +963,7 @@ export const ru: Messages = {
       'application.crashed': 'Не чаще раза в 30 минут для одного приложения.',
       'backup.failed': 'Плановые и ручные резервные копии.',
       'server.offline': 'Когда сервер перестаёт отвечать и когда снова на связи.',
+      'server.resources': 'Когда диск заполнен на 90% или заполнится в течение недели, когда память или процессор полностью заняты 15 минут.',
     },
     eventShort: {
       'deployment.failed': 'ошибки развёртывания',
@@ -969,6 +971,7 @@ export const ru: Messages = {
       'application.crashed': 'падения',
       'backup.failed': 'резервные копии',
       'server.offline': 'связь с сервером',
+      'server.resources': 'ресурсы сервера',
     },
     lastOk: 'Доставлено',
     lastFailed: 'Не доставлено',

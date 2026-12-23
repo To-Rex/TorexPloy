@@ -958,6 +958,7 @@ export const uz = {
       'application.crashed': 'Ilova qayta-qayta yiqilmoqda',
       'backup.failed': 'Zaxira nusxa olinmadi',
       'server.offline': 'Server bilan aloqa uzildi yoki tiklandi',
+      'server.resources': 'Server resurslari tugayapti',
     },
     eventHints: {
       'deployment.failed': 'Xato sababi va logga havola bilan.',
@@ -965,6 +966,7 @@ export const uz = {
       'application.crashed': 'Bir ilova uchun 30 daqiqada bir martadan koʻp kelmaydi.',
       'backup.failed': 'Rejali va qoʻlda olingan zaxira nusxalar.',
       'server.offline': 'Server javob bermay qolganda va yana ulanganda.',
+      'server.resources': 'Disk 90% dan oshganda yoki bir hafta ichida toʻladigan boʻlganda, xotira yoki protsessor 15 daqiqa toʻliq band boʻlganda.',
     },
     eventShort: {
       'deployment.failed': 'xato joylashtirish',
@@ -972,6 +974,7 @@ export const uz = {
       'application.crashed': 'yiqilish',
       'backup.failed': 'zaxira nusxa',
       'server.offline': 'server aloqasi',
+      'server.resources': 'server resurslari',
     },
     lastOk: 'Yetkazildi',
     lastFailed: 'Yetkazilmadi',

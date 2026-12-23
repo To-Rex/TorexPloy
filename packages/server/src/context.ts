@@ -21,6 +21,7 @@ import type { Maintenance } from './jobs/maintenance.ts';
 import type { AppConfig } from './lib/config.ts';
 import type { Logger } from './lib/logger.ts';
 import type { Secrets } from './lib/secrets.ts';
+import type { ResourceAlerts } from './metrics/alerts.ts';
 import type { MetricsCollector } from './metrics/collector.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { PreviewManager } from './previews/manager.ts';
@@ -52,6 +53,7 @@ export interface Context {
   github: GithubApp;
   gitProviders: GitProviders;
   metrics: MetricsCollector;
+  alerts: ResourceAlerts;
   domains: DomainChecker;
   cron: CronRunner;
   maintenance: Maintenance;

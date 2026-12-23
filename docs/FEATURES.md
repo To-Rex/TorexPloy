@@ -29,7 +29,7 @@ Bu sahifada: [toʻliq roʻyxat](#toʻliq-roʻyxat), [papka yoki zip yuklash](#pa
 - **Serverdagi konteynerlar:** barcha konteynerlar roʻyxati (egasi bilan), loglar, qayta ishga tushirish.
 - **Shablonlar:** n8n, Uptime Kuma, Grafana, Umami, Metabase, Vaultwarden, Gitea, WordPress, Ghost, Directus, NocoDB, Docmost va boshqalar bir bosishda: kerakli baza, disk va parollar avtomatik yaratiladi.
 - **Veb-terminal:** ilova yoki baza konteyneriga brauzerdan kirish (replika va shell tanlash, audit).
-- **Bildirishnomalar:** Telegram, Discord, Slack va imzolangan webhook: xato joylashtirish, crash-loop, zaxira nusxa xatosi, server uzilishi.
+- **Bildirishnomalar:** Telegram, Discord, Slack va imzolangan webhook: xato joylashtirish, crash-loop, zaxira nusxa xatosi, server uzilishi, server resurslari tugayotgani: disk 90% dan oshsa yoki shu surʼatda bir hafta ichida toʻlsa, xotira yoki protsessor 15 daqiqa toʻliq band boʻlsa (davom etsa, kuniga bir marta eslatiladi).
 - **Proksi:** har bir domen qaysi konteynerga yoʻnaltirilgani, Caddy konfiguratsiyasini koʻrish va uni qayta yuklash.
 - **Interfeys:** Dokploy uslubida, minimalistik: och fon ustida sarlavha va oq kartalar, ortiqcha ramkalarsiz.
   - Guruhlangan yon panelni ikonkalar qatoriga yigʻish mumkin.

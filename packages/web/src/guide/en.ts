@@ -495,7 +495,7 @@ export const guide: GuideContent = {
               type: "steps",
               items: [
                 { title: "Add a channel", text: "The kind (Telegram bot token and chat ID; a Discord/Slack webhook URL; your own webhook) and the message language." },
-                { title: "Events", text: "Which events to send: deployment succeeded/failed, app crashed (crash loop), backup failed, server offline." },
+                { title: "Events", text: "Which events to send: deployment succeeded/failed, app crashed (crash loop), backup failed, server offline, a server running out of disk, memory or processor." },
                 { title: "Test", text: "“Save and test” sends a test message; the last delivery status shows in the list." },
               ],
             },

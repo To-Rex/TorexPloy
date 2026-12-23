@@ -4,6 +4,11 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.14.0] - 2026-12-23
+
+### Qoʻshildi
+- **Server resurslari haqida ogohlantirish va bashorat.** Disk 90% dan oshganda, disk shu surʼatda bir hafta ichida toʻladigan boʻlganda, xotira yoki protsessor 15 daqiqa davomida toʻliq band boʻlganda Telegram, Discord, Slack yoki webhook kanaliga xabar keladi. Bitta katta build yolgʻon bashorat bermaydi, davom etayotgan muammo kuniga bir marta eslatiladi. “Server bilan aloqa” hodisasiga obuna boʻlgan kanallar yangi hodisaga oʻzi ulanadi; oʻchirish: Sozlamalar → Bildirishnomalar.
+
 ## [0.13.8] - 2026-12-23
 
 ### Oʻzgardi
