@@ -27,6 +27,7 @@ import {
   createLinkSchema,
   createNotificationChannelSchema,
   createProjectSchema,
+  createDnsAccountSchema,
   createRegistrySchema,
   createS3DestinationSchema,
   createServerSchema,
@@ -354,6 +355,12 @@ add('POST', '/api/registries', 'admin', 'Add a container registry login', { body
 add('PATCH', '/api/registries/:id', 'admin', 'Change a registry login', { body: updateRegistrySchema });
 add('POST', '/api/registries/:id/test', 'admin', 'Check a registry login', { risk: 'safe' });
 add('DELETE', '/api/registries/:id', 'admin', 'Remove a registry login');
+
+area = 'dns';
+add('GET', '/api/dns-accounts', 'admin', 'Cloudflare accounts whose DNS records follow an application when its server dies');
+add('POST', '/api/dns-accounts', 'admin', 'Add a Cloudflare API token (Zone: Read, DNS: Edit)', { body: createDnsAccountSchema, undo: { kind: 'delete', path: '/api/dns-accounts/{id}' } });
+add('POST', '/api/dns-accounts/:id/test', 'admin', 'Check which domains a Cloudflare token can still change', { risk: 'safe' });
+add('DELETE', '/api/dns-accounts/:id', 'admin', 'Remove a Cloudflare account');
 
 area = 'backups';
 add('GET', '/api/s3-destinations', 'developer', 'S3 destinations backups are copied to');

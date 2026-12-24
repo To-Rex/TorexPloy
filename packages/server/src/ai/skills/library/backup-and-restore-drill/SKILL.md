@@ -29,9 +29,9 @@ A backup nobody has restored is a hope, not a backup. The drill answers two ques
 
 `platform_map`, then for each project:
 
-- **Database services** (PostgreSQL, MySQL, MariaDB, MongoDB, Redis with persistence, ClickHouse): `api_call GET /api/services/{id}` with `pick: ["name","type","backupSchedule","backupRetention","backupDestinationId"]`, and `GET /api/services/{id}/backups` with `pick: ["status","createdAt","size","error"]`.
+- **Database services** (PostgreSQL, MySQL, MariaDB, MongoDB, Redis with persistence, ClickHouse, MinIO): `api_call GET /api/services/{id}` with `pick: ["name","type","backupSchedule","backupRetention","backupDestinationId"]`, and `GET /api/services/{id}/backups` with `pick: ["status","createdAt","size","error"]`.
 - **Application volumes**: `GET /api/applications/{id}/volumes`, and `GET /api/applications/{id}/volumes/{volumeId}/backups`.
-- **File storage services** (`minio`, `files`): their buckets hold user uploads; see how they are backed up (`GET /api/services/{id}/storage`).
+- **The file store** (`files`): its buckets hold user uploads; see how they are backed up (`GET /api/services/{id}/storage`).
 - **Destinations**: `GET /api/s3-destinations`; `POST /api/s3-destinations/{id}/test` proves the credentials still work.
 - **The panel itself**: its database and keys live in `/var/lib/torexploy` on its server. Losing it means losing the configuration of everything. Note whether that directory is copied anywhere (`shell`: `ls -la /var/lib/torexploy`, and ask the person).
 

@@ -677,7 +677,7 @@ export const guide: GuideContent = {
               items: [
                 {
                   title: 'Maglumatlar bazasy → Ätiýaçlyk nusgalary → Ätiýaçlyk nusgasyny döretmek',
-                  text: 'PostgreSQL, MySQL, MariaDB, MongoDB we Redis üçin. Nusga sanawda göwrümi we wagty bilen peýda bolýar; ony **ýükläp almak** ýa-da **dikeltmek** bolýar (Redis — diňe ýükläp almak).',
+                  text: 'PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse we MinIO üçin. Nusga sanawda göwrümi we wagty bilen peýda bolýar; ony **ýükläp almak** ýa-da **dikeltmek** bolýar.',
                 },
                 {
                   title: 'Awtomatik meýilnama',
@@ -992,6 +992,7 @@ export const guide: GuideContent = {
                 '**Sagat guşagy** — tutuş instansiýa üçin bir IANA guşagy: paneldäki seneler, cron we ätiýaçlyk nusgalarynyň meýilnamalary, konteýnerleriň `TZ` üýtgeýäni. Ýokardaky sagatdan hem üýtgedip bolýar.',
                 '**Obraz saklamak** — her programma üçin soňky näçe obraz saklansyn (yzyna gaýtarmak üçin).',
                 '**Reýestrler** — Docker Hub, GHCR we hususy reýestrleriň loginleri: hususy obrazlary çekmek üçin.',
+                '**DNS** — Cloudflare hasaby: serwer işden çykyp, programmalar ätiýaçlyk serwere göçse, domenler hem özi geçýär.',
                 '**S3 salgylary** — ätiýaçlyk nusgalary iberilýän daşky ammarlar.',
                 '**Git** — GitHub App: bir basyşda döredilýär, webhook we rugsatlar awtomatik sazlanýar. GitLab (gitlab.com ýa-da öz serweriňiz) we Bitbucket access token bilen birikdirilýär; token şifrlenen görnüşde saklanýar we brauzere yzyna iberilmeýär.',
               ],

@@ -78,7 +78,7 @@ Ikkinchi server boʻlsa, ikkita sozlama kifoya:
 
 Bilib qoʻying:
 
-- Oʻz domenlaringizning DNS yozuvini yangi IP’ga oʻzingiz oʻzgartirasiz, qaysilarini ekani bildirishnomada yoziladi. DNS TTL’ni oldindan 5 daqiqaga tushirib qoʻying.
+- **Domenlar.** Cloudflare’dagi domenlar yangi serverga oʻzi oʻtadi, agar Sozlamalar → DNS boʻlimida hisobingizni ulagan boʻlsangiz (pastda). Qolganlarining DNS yozuvini oʻzingiz oʻzgartirasiz, qaysilari ekani bildirishnomada yoziladi. DNS TTL’ni oldindan 5 daqiqaga tushirib qoʻying: eski manzil shuncha vaqt esda qoladi.
 - Zaxira nusxasi yoʻq baza yoki disk, uni ishlatadigan ilova va oʻz diski bor Compose loyihasi joyida qoladi. Redis va RabbitMQ boʻsh holda koʻchishi mumkin.
 - Server rejali oʻchirilsa ham (5 daqiqadan uzoq) shu ish boʻladi. Oldin zaxira serverni “Hech narsa koʻchirilmasin”ga qaytaring.
 - Eski server qaytsa, koʻchib ketgan ilovalarning konteynerlari undan olib tashlanadi, disklari qoladi. Orqaga oʻzi koʻchmaydi.
@@ -86,6 +86,20 @@ Bilib qoʻying:
   - **Eski mashina endi zaxira boʻlsin** (tavsiya): eski mashinada `docker rm -f ploy-control && rm /var/lib/torexploy/retired.json`, soʻng yangi panelda asosiy server sahifasida zaxira qilib eski mashinani tanlang.
   - **Panel eski mashinaga qaytsin:** almashishdan keyingi oʻzgarishlar yoʻqoladi. Avval yangi panel mashinasida `docker rm -f ploy-control`, soʻng eski mashinada `rm /var/lib/torexploy/retired.json /var/lib/torexploy/installation && docker restart ploy-control`.
 - Kutmasdan almashtirish uchun zaxira serverda: `docker exec ploy-control node packages/server/src/cli.ts take-over`.
+
+#### Domenlar ham oʻzi oʻtsin (Cloudflare)
+
+1. Sozlamalar → DNS → “Cloudflare qoʻshish” → “Cloudflare’da token yaratish”. Ochilgan sahifada ikki huquq tanlangan boʻladi: `Zone → Zone → Read` va `Zone → DNS → Edit`. Tokenga faqat kerakli domenlarni bering.
+2. Tokenni panelga qoʻying. Panel uni yozuvlarga tegmasdan tekshiradi va qaysi domenlarni oʻzgartira olishini koʻrsatadi. Keyin har kuni oʻzi qayta tekshiradi.
+
+Nima oʻzgaradi, nima oʻzgarmaydi:
+
+- Yozuvlar faqat server oʻlib, ilovalar koʻchganda oʻzgaradi. Qolgan vaqtda panel ularga tegmaydi.
+- Faqat **oʻlgan serverning manziliga** qaragan yozuv oʻzgaradi. CDN, tunnel yoki boshqa serverga qaragani oʻz holicha qoladi.
+- Ilova domeni boshqa nomga (`CNAME`) yoki `*.` yozuviga tayansa, unga alohida `A` yozuvi ochiladi: umumiy nomga boshqalar ham tayanishi mumkin.
+- `AAAA` (IPv6) yozuvi qolib ketsa, domen “oʻzingiz yoʻnaltiring” roʻyxatida chiqadi.
+- Panelning oʻz domeni ham shunday oʻtadi. `*.apps…` kabi umumiy yozuvni panel almashtirmaydi.
+- Server qaytsa, yozuvlar orqaga oʻzi qaytmaydi, chunki ilovalar ham yangi serverda qoladi.
 
 ### Server yoʻqolsa: panelni yangi serverda tiklash
 

@@ -234,6 +234,8 @@ async function harness() {
     close: async () => {
       await ctx.deployer.shutdown();
       await ctx.connections.closeAll();
+      // A finished copy is still followed by pruning and, when scheduled, by its check.
+      await new Promise((resolve) => setTimeout(resolve, 150));
       stores.db.close();
       daemon.close();
       rmSync(dir, { recursive: true, force: true });

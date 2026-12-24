@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, ArrowLeftRight, ArrowUpCircle, BellRing, BookOpen, CalendarClock, Check, ChevronRight, ChevronsUpDown, CloudUpload, Container, FolderKanban, GitBranch, Globe, KeyRound, Languages, LogOut, Menu as MenuIcon, Network, Package, PanelLeft, Plug, Plus, Rocket, ScrollText, Search, Server, Shield, Sparkles, UserRound, Users } from 'lucide-react';
+import { Activity, ArrowLeftRight, ArrowUpCircle, BellRing, BookOpen, CalendarClock, Check, ChevronRight, ChevronsUpDown, CloudUpload, Container, FolderKanban, GitBranch, Globe, KeyRound, Languages, LogOut, Menu as MenuIcon, Network, Package, PanelLeft, Plug, Plus, Rocket, ScrollText, Search, Server, Shield, Sparkles, UserRound, Users, Waypoints } from 'lucide-react';
 import { THEMES, roleAtLeast, type BootstrapDto } from '@ploy/shared';
 import { CommandPalette, usePaletteShortcut } from '../components/CommandPalette.tsx';
 import { LanguageDialog } from '../components/LanguagePicker.tsx';
@@ -164,6 +164,7 @@ export function Shell({ bootstrap }: { bootstrap: BootstrapDto }) {
             <SideLink to="/settings/team" icon={<Users aria-hidden="true" />} label={m.settings.nav.team} />
             <SideLink to="/settings/git" icon={<GitBranch aria-hidden="true" />} label={m.settings.nav.git} />
             {admin && <SideLink to="/settings/registries" icon={<Package aria-hidden="true" />} label={m.settings.nav.registries} />}
+            {admin && <SideLink to="/settings/dns" icon={<Waypoints aria-hidden="true" />} label={m.settings.nav.dns} />}
             {admin && <SideLink to="/settings/storage" icon={<CloudUpload aria-hidden="true" />} label={m.settings.nav.storage} />}
             {admin && <SideLink to="/settings/notifications" icon={<BellRing aria-hidden="true" />} label={m.settings.nav.notifications} />}
             <SideLink to="/settings/tokens" icon={<KeyRound aria-hidden="true" />} label={m.settings.nav.tokens} />

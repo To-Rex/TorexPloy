@@ -35,6 +35,8 @@ export const ERROR_CODES = [
   'domain_taken',
   'registry_exists',
   'registry_auth_failed',
+  'dns_token_rejected',
+  'dns_no_zones',
   'update_unsupported',
   'update_in_progress',
   'storage_unavailable',

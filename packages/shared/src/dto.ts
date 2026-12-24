@@ -385,6 +385,18 @@ export interface RegistryTestDto {
   error: string | null;
 }
 
+/** Access to the provider that keeps the DNS records of some domains (Cloudflare). The token never leaves the server. */
+export interface DnsAccountDto {
+  id: string;
+  name: string;
+  /** Domains whose records the token may change. */
+  zones: string[];
+  /** Why the last check failed: `no_zones`, or the provider's own words. */
+  error: string | null;
+  checkedAt: string;
+  createdAt: string;
+}
+
 /** Every container on a server, with what owns it. */
 export interface ServerContainerDto {
   id: string;

@@ -126,9 +126,13 @@ test('the standby panel takes over from a dead machine, and the first panel give
   const b = await open('b');
   b.connections.docker = async () => there.client;
   const told: string[] = [];
-  b.notifier.panelTookOver = (old, now) => void told.push(`${old.name} -> ${now.name}`);
+  b.notifier.panelTookOver = (old, now, switched) => void told.push(`${old.name} -> ${now.name} ${[...switched].join()}`);
+  b.stores.settings.updatePlatform({ platformDomain: 'panel.example.uz' });
+  b.stores.dnsAccounts.create(team.id, { name: 'Cloudflare', token: 'cloudflare-token', zones: [] });
+  b.dns.client = () => ({ writableZones: async () => [], point: async (host, from, to) => (assert.deepEqual([host, from, to], ['panel.example.uz', '203.0.113.1', '203.0.113.2']), 'moved') });
   const old = await b.panelStandby.takeOver();
-  assert.deepEqual(told, ['main -> fra-1']);
+  await b.dns.follow();
+  assert.deepEqual(told, ['main -> fra-1 panel.example.uz'], 'and the domain of the panel follows it');
   assert.equal(b.config.secretKey, a.config.secretKey);
   assert.equal(b.stores.servers.getLocal()?.id, second.id);
   assert.deepEqual([old?.kind, old?.host, old?.status, old?.standbyServerId, old?.standbyData, old?.teamId, old?.hostKey], ['ssh', '203.0.113.1', 'offline', second.id, true, team.id, null]);

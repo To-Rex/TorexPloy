@@ -52,6 +52,20 @@ export interface BackupSpec {
   restore: (credentials: Credentials, path: string) => string[];
   /** The engine reads what was restored only when it starts. */
   restart?: true;
+  files?: undefined;
+}
+
+/**
+ * An engine whose data is plain files, each replaced as a whole and never written into: its backup is the volume as it
+ * was at one moment, taken by the platform (see `ServiceManager`) because the image has no tools for it.
+ */
+export interface FilesBackupSpec {
+  extension: 'tar';
+  gzip: true;
+  files: true;
+  dump?: undefined;
+  restore?: undefined;
+  restart?: undefined;
 }
 
 export interface CatalogEntry {
@@ -66,7 +80,7 @@ export interface CatalogEntry {
   container: (version: string, credentials: Credentials) => ContainerTemplate;
   /** Variables a linked application receives, given the in-network host and port. */
   connection: (credentials: Credentials, host: string, port: number) => { url: string; env: Record<string, string> };
-  backup: BackupSpec | null;
+  backup: BackupSpec | FilesBackupSpec | null;
 }
 
 const password = (): string => generateToken(24).replace(/[-_]/g, 'x');
@@ -92,6 +106,40 @@ const STORAGE_MASTER_TOML = ['[master.volume_growth]', 'copy_1 = 1', 'copy_2 = 1
 
 /** Run a command through `sh -c` so it can read credentials from the container's environment. */
 const sh = (script: string): string[] => ['sh', '-c', script];
+
+/** What both ClickHouse scripts start with. The client gives up after five silent minutes by default; a big copy is silent for longer. */
+const CLICKHOUSE_SHELL = String.raw`
+q() { clickhouse-client --database system --receive_timeout 86400 --check_table_dependencies 0 --max_table_size_to_drop 0 --max_partition_size_to_drop 0 --multiquery -q "$1"; }
+name() { echo "char(96) || replaceAll(replaceAll($1, char(92), char(92, 92)), char(96), char(92, 96)) || char(96)"; }`;
+
+/** Everything but the server's own logs, as the engine's native archive: written beside the data first, so the disk must have room for it. */
+const CLICKHOUSE_DUMP = String.raw`set -e
+trap 'rm -f /var/lib/clickhouse/backups/ploy-backup-$$.zip' EXIT
+need=$(q "SELECT intDiv(sum(bytes_on_disk), 1024) + 1048576 FROM parts WHERE active AND database != 'system'")
+[ "$(df -Pk /var/lib/clickhouse | awk 'NR == 2 { print $4 }')" -gt "$need" ] || { echo 'There is not enough free disk on the server for a copy of the data' >&2; exit 1; }
+find /var/lib/clickhouse/backups -name 'ploy-backup-*.zip' -mtime +0 -delete 2>/dev/null || true
+except() { q "SELECT ' EXCEPT $1 ' || arrayStringConcat(groupArray($2), ', ') FROM $3 HAVING count() > 0 FORMAT TSVRaw"; }
+aside=$(except DATABASES "$(name name)" "databases WHERE startsWith(name, 'ploy_old_')")
+logs=$(except TABLES "'system.' || name" "tables WHERE database = 'system' AND engine LIKE '%MergeTree'")
+q "BACKUP ALL$aside$logs TO File('ploy-backup-$$.zip')" >/dev/null
+cat /var/lib/clickhouse/backups/ploy-backup-$$.zip`;
+
+/**
+ * The databases that are there are only renamed until the backup is back in full. If it does not come back, they return
+ * as they were; if the server dies in between, they are still there under `ploy_old_<time>_` until a restore succeeds.
+ */
+const CLICKHOUSE_RESTORE = String.raw`
+mkdir -p /var/lib/clickhouse/backups && chown clickhouse:clickhouse /var/lib/clickhouse/backups || exit 1
+trap 'rm -f /var/lib/clickhouse/backups/ploy-restore.zip' EXIT
+chmod 644 "$backup" && ln -sf "$backup" /var/lib/clickhouse/backups/ploy-restore.zip || exit 1
+old=ploy_old_$(date +%s)_
+each() { s=$(q "SELECT $1 || ';' FROM databases WHERE engine = 'Atomic' AND name != 'system' AND $2 FORMAT TSVRaw") || return 1; [ -z "$s" ] || q "$s"; }
+drop="'DROP DATABASE ' || $(name name) || ' SYNC'"
+undo() { each "'RENAME DATABASE ' || $(name name) || ' TO ' || $(name 'substring(name, 21)')" "startsWith(name, '$old')"; exit 1; }
+each "'RENAME DATABASE ' || $(name name) || ' TO ' || $(name "'$old' || name")" "NOT startsWith(name, 'ploy_old_')" || undo
+q "RESTORE ALL FROM File('ploy-restore.zip') SETTINGS create_access = 'replace', create_function = 'replace'" >/dev/null || { each "$drop" "NOT startsWith(name, 'ploy_old_')"; undo; }
+q 'CREATE DATABASE IF NOT EXISTS default'
+each "$drop" "startsWith(name, 'ploy_old_')" || true`;
 
 export const CATALOG: Record<ServiceType, CatalogEntry> = {
   postgres: {
@@ -300,7 +348,7 @@ rm -rf ploy-replaced`),
         },
       };
     },
-    backup: null,
+    backup: { extension: 'tar', gzip: true, files: true },
   },
 
   clickhouse: {
@@ -321,7 +369,12 @@ rm -rf ploy-replaced`),
       const url = `http://${encode(c.username!)}:${encode(c.password)}@${host}:${port}/${encode(c.database!)}`;
       return { url, env: { CLICKHOUSE_URL: url, CLICKHOUSE_HOST: host, CLICKHOUSE_USER: c.username!, CLICKHOUSE_PASSWORD: c.password, CLICKHOUSE_DATABASE: c.database! } };
     },
-    backup: null,
+    backup: {
+      extension: 'zip',
+      gzip: false,
+      dump: () => sh(`${CLICKHOUSE_SHELL}\n${CLICKHOUSE_DUMP}`),
+      restore: (_c, path) => sh(`backup=${path}\n${CLICKHOUSE_SHELL}\n${CLICKHOUSE_RESTORE}`),
+    },
   },
 
   files: {

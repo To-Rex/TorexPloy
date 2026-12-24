@@ -12,6 +12,7 @@ import { openDatabase } from './db/database.ts';
 import { Deployer } from './deploy/deployer.ts';
 import { Reconciler } from './deploy/reconciler.ts';
 import { DomainChecker } from './domains/checker.ts';
+import { DnsSwitch } from './domains/dns.ts';
 import { GithubApp } from './github/app.ts';
 import { createHttpApp } from './http/app.ts';
 import { StepUps } from './http/stepup.ts';
@@ -78,6 +79,7 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   ctx.alerts = new ResourceAlerts(ctx);
   ctx.panelBackup = new PanelBackup(ctx);
   ctx.domains = new DomainChecker(ctx);
+  ctx.dns = new DnsSwitch(ctx);
   ctx.cron = new CronRunner(ctx);
   ctx.maintenance = new Maintenance(ctx);
   ctx.notifier = new Notifier(ctx);
@@ -104,6 +106,7 @@ function schedule(ctx: Context): Scheduler {
   scheduler.every('cron', 15_000, () => ctx.cron.tick());
   scheduler.every('backups', 30_000, () => ctx.maintenance.runBackups());
   scheduler.every('panel-backup', 10 * minute, () => ctx.panelBackup.tick(), minute);
+  scheduler.every('dns', 5 * minute, () => ctx.dns.tick(), minute);
   scheduler.every('domains', 5 * minute, () => ctx.domains.sweep(), 2 * minute);
   scheduler.every('auth-prune', 10 * minute, () => ctx.maintenance.pruneAuth());
   scheduler.every('retention', 60 * minute, () => ctx.maintenance.pruneRetention(), 5 * minute);

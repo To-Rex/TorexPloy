@@ -131,6 +131,7 @@ export const router = createBrowserRouter([
           { path: 'mcp', lazy: async () => ({ Component: (await import('../pages/settings/Mcp.tsx')).McpPage }) },
           { path: 'notifications', lazy: async () => ({ Component: (await import('../pages/settings/Notifications.tsx')).NotificationsPage }) },
           { path: 'storage', lazy: async () => ({ Component: (await import('../pages/settings/Storage.tsx')).StoragePage }) },
+          { path: 'dns', lazy: async () => ({ Component: (await import('../pages/settings/Dns.tsx')).DnsPage }) },
           { path: 'registries', lazy: async () => ({ Component: (await import('../pages/settings/Registries.tsx')).RegistriesPage }) },
           {
             path: 'ai',

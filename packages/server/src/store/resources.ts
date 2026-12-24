@@ -149,6 +149,8 @@ export interface DomainRecord {
   tlsIssuer: string | null;
   tlsExpiresAt: string | null;
   tlsMessage: string | null;
+  /** The address of a dead server that its DNS record still has to leave. */
+  movedFrom: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -174,6 +176,7 @@ function mapDomain(row: Row): DomainRecord {
     tlsIssuer: strOrNull(row.tls_issuer),
     tlsExpiresAt: strOrNull(row.tls_expires_at),
     tlsMessage: strOrNull(row.tls_message),
+    movedFrom: strOrNull(row.moved_from),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
   };
@@ -289,6 +292,14 @@ export class DomainStore {
 
   listAll(): DomainRecord[] {
     return this.db.all('SELECT * FROM domains ORDER BY host').map(mapDomain);
+  }
+
+  listMoved(): DomainRecord[] {
+    return this.db.all('SELECT * FROM domains WHERE moved_from IS NOT NULL ORDER BY host').map(mapDomain);
+  }
+
+  setMovedFrom(id: string, address: string | null): void {
+    this.db.run('UPDATE domains SET moved_from = ? WHERE id = ?', address, id);
   }
 
   update(id: string, patch: { https?: boolean; port?: number | null; stripPath?: boolean; serviceName?: string | null; redirectTo?: string | null }): void {

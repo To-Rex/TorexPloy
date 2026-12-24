@@ -14,7 +14,7 @@
  * keeps it with nothing lost. A server that returns later loses the containers of what moved (the reconciler removes
  * them) but never the volumes.
  */
-import { connect } from 'node:net';
+import { connect, isIP } from 'node:net';
 import { parse } from 'yaml';
 import { emit, type Context } from '../context.ts';
 import { resolveAppEnv } from '../deploy/env.ts';
@@ -37,7 +37,9 @@ export interface MoveReport {
   /** What has its data from a backup, and from when. */
   restored: { name: string; at: string }[];
   stayed: string[];
-  /** Domains that must point to the new server. */
+  /** Domains whose DNS records point to the new server already. */
+  switched: string[];
+  /** Domains that the owner has to point there. */
   hosts: string[];
 }
 
@@ -173,7 +175,7 @@ export class Failover {
   }
 
   private report(serverId: string): MoveReport {
-    const report = this.reports.get(serverId) ?? { moved: [], restored: [], stayed: [], hosts: [] };
+    const report = this.reports.get(serverId) ?? { moved: [], restored: [], stayed: [], switched: [], hosts: [] };
     this.reports.set(serverId, report);
     return report;
   }
@@ -258,6 +260,8 @@ export class Failover {
     if (this.returned(move.fromServerId)) return false;
 
     const hosts: string[] = [];
+    const lost = stores.servers.get(move.fromServerId);
+    const from = lost?.publicIp ?? (isIP(lost?.host ?? '') === 0 ? null : lost!.host);
     stores.db.transaction(() => {
       for (const service of services) {
         stores.services.moveTo(service.id, move.toServerId, service.volumeName, service.publicPort);
@@ -275,16 +279,21 @@ export class Failover {
             // Such a name spells the address of the server.
             stores.domains.delete(domain.id);
             generateDomain(this.ctx, app, stores.projects.get(app.projectId)!);
-          } else hosts.push(domain.host);
+          } else {
+            stores.domains.setMovedFrom(domain.id, from);
+            hosts.push(domain.host);
+          }
         }
         if (active !== undefined && app.status !== 'stopped') deployer.enqueue({ app, trigger: 'restart', createdBy: null, commitSha: active.commitSha, upload: active.upload });
       }
       stores.servers.endMove(move.id);
     });
+    const switched = await this.ctx.dns.follow();
     const report = this.report(move.fromServerId);
+    report.switched.push(...hosts.filter((host) => switched.has(host)));
     report.moved.push(...services.map((service) => service.name), ...applications.map(({ app }) => app.name));
     report.restored.push(...restored);
-    report.hosts.push(...hosts);
+    report.hosts.push(...hosts.filter((host) => !switched.has(host)));
     for (const service of services) emit(this.ctx, service.teamId, { type: 'service.updated', id: service.id, projectId: service.projectId, status: stores.services.get(service.id)?.status ?? service.status });
     return true;
   }

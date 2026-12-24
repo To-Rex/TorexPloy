@@ -1462,6 +1462,26 @@ CREATE TABLE moves (
 );
 `,
   },
+  {
+    version: 28,
+    name: 'dns-accounts',
+    sql: `
+CREATE TABLE dns_accounts (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_sealed TEXT NOT NULL,
+  zones TEXT NOT NULL,
+  error TEXT,
+  checked_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX dns_accounts_team ON dns_accounts(team_id);
+
+-- The address of a dead server that the DNS record of this domain still has to leave.
+ALTER TABLE domains ADD COLUMN moved_from TEXT;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

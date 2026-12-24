@@ -7,11 +7,12 @@
  * It sets up the administrator, so it is for a throwaway machine (CI), never for a panel in use.
  */
 import { execFile, execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
-import { concatZip, createZip, type ApplicationDto, type BackupDto, type DbRunResultDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceDto, type VolumeBackupDto, type VolumeDto } from '../../packages/shared/src/index.ts';
+import { concatZip, createZip, type ApplicationDto, type BackupDto, type DbRunResultDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceCredentialsDto, type ServiceDto, type VolumeBackupDto, type VolumeDto } from '../../packages/shared/src/index.ts';
+import { S3Client } from '../../packages/server/src/lib/s3.ts';
 import { api, CONTROL, docker, PANEL, session, step, until } from './panel.ts';
 
 const SERVERS = Number(process.env.LIVE_SERVERS ?? 3);
@@ -229,6 +230,100 @@ await step('a Redis backup brings the keys back, and what is written after is ke
   await until('it to be running', 60, running);
 });
 
+/** A service that runs, the container it runs in, and ways to back it up and to restore it. */
+async function engine(input: { type: string; name: string; version?: string }, server: ServerDto, machine: string[] = []) {
+  const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { ...input, serverId: server.id });
+  await until(input.name, 300, async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running');
+  const container = docker(...machine, 'ps', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
+  const path = `/api/services/${service.id}/backups`;
+  return {
+    service,
+    container,
+    credentials: await api<ServiceCredentialsDto>('GET', `/api/services/${service.id}/credentials`),
+    backUp: async (): Promise<BackupDto> => {
+      const { id } = await api<BackupDto>('POST', path);
+      return until(`the backup of ${input.name}`, 180, async () => {
+        const backup = (await api<BackupDto[]>('GET', path)).find((entry) => entry.id === id)!;
+        if (backup.status === 'failed') throw new Error(backup.errorMessage ?? 'failed');
+        return backup.status === 'succeeded' && backup;
+      });
+    },
+    restore: (backup: BackupDto) => api('POST', `${path}/${backup.id}/restore`),
+  };
+}
+
+const objects = await step('a MinIO backup taken while it is written to brings every object back whole, and nothing else', async () => {
+  const { service, container, credentials, backUp, restore } = await engine({ type: 'minio', name: 'store' }, local);
+  // Its address inside the project's network, which this machine reaches as the host of it.
+  const client = (): S3Client => new S3Client({ endpoint: `http://${docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container)}:9000`, region: 'us-east-1', bucket: 'photos', accessKeyId: credentials.username!, secretAccessKey: credentials.password, forcePathStyle: true });
+  const read = async (key: string): Promise<Buffer> => Buffer.concat(await (await client().get(key)).toArray());
+  const put = (key: string, body: Buffer): Promise<void> => client().put(key, body, body.length);
+  await client().createBucket();
+  const big = randomBytes(30_000_000);
+  await put('big', big);
+  await put('cat', Buffer.from('cat'));
+  let writing = true;
+  let written = 0;
+  let slowest = 0;
+  const writers = Array.from({ length: 8 }, async (_, writer) => {
+    for (let index = 0; writing; index += 1, written += 1) {
+      const body = randomBytes(index % 5 === 0 ? 400_000 : 2_000);
+      const started = performance.now();
+      // The name says what must be in it; the same names are written again and again.
+      await put(`w${writer}/${index % 40}`, Buffer.concat([createHash('sha256').update(body).digest(), body]));
+      slowest = Math.max(slowest, performance.now() - started);
+    }
+  });
+  await until('enough objects to copy', 60, () => written >= 300);
+  const first = written;
+  const backup = await backUp().finally(() => (writing = false));
+  await Promise.all(writers);
+  assert.ok(written > first, 'nothing was written while the backup was taken');
+  await put('cat', Buffer.from('dog'));
+  await client().delete('big');
+  await put('later', Buffer.from('later'));
+  await restore(backup);
+  assert.equal(String(await read('cat')), 'cat');
+  assert.ok((await read('big')).equals(big));
+  await assert.rejects(read('later'));
+  const { objects: listed } = await client().listObjects({ prefix: 'w', maxKeys: 1000 });
+  for (const { key } of listed) {
+    const body = await read(key);
+    assert.ok(createHash('sha256').update(body.subarray(32)).digest().equals(body.subarray(0, 32)), `${key} is not whole`);
+  }
+  assert.ok(!docker('exec', container, 'ls', '-A', '/data').includes('ploy'), 'nothing of the platform is left on the volume');
+  await put('after', Buffer.from('it takes new ones'));
+  return { service, report: `${written - first} objects written meanwhile, the slowest took ${slowest.toFixed(0)} ms, ${listed.length} of them were in the copy` };
+}).then(({ service, report }) => (console.log(`     ${report}`), service));
+
+const analytics = await Promise.all(
+  ['25.8', '24.8'].map((version) =>
+    step(`a ClickHouse ${version} backup brings tables, views and users back, and a damaged one changes nothing`, async () => {
+      const { service, container, backUp, restore } = await engine({ type: 'clickhouse', name: `analytics-${version.replace('.', '-')}`, version }, local);
+      const query = (sql: string): string => docker('exec', container, 'clickhouse-client', '--multiquery', '-q', sql);
+      const state = (): string => query("SELECT count(), sum(id) FROM app.events; SELECT sum(n) FROM app.totals; SELECT count() FROM system.users WHERE name = 'reader'; SELECT arrayStringConcat(arraySort(groupArray(name)), ' ') FROM system.databases WHERE engine = 'Atomic' AND name != 'system'");
+      query("CREATE TABLE app.events (id UInt64) ENGINE = MergeTree ORDER BY id; CREATE TABLE app.totals (k UInt8, n UInt64) ENGINE = SummingMergeTree ORDER BY k; CREATE MATERIALIZED VIEW app.counted TO app.totals AS SELECT 1 AS k, count() AS n FROM app.events GROUP BY k; INSERT INTO app.events SELECT number FROM numbers(300000); CREATE USER reader IDENTIFIED BY 'x'; GRANT SELECT ON app.* TO reader");
+      const before = state();
+      const backup = await backUp();
+      query('INSERT INTO app.events SELECT number FROM numbers(1000); CREATE DATABASE later; DROP USER reader');
+      await restore(backup);
+      assert.equal(state(), before);
+      query('INSERT INTO app.events VALUES (1)');
+      assert.equal(query('SELECT sum(n) FROM app.totals'), '300001', 'the view still feeds its table');
+
+      const changed = state();
+      const [file] = execFileSync('sudo', ['sh', '-c', `ls ${DATA}/backups/${service.id}/*.zip`], { encoding: 'utf8' }).trim().split('\n');
+      execFileSync('sudo', ['cp', file!, `${file}.whole`]);
+      execFileSync('sudo', ['sh', '-c', `printf damaged | dd of=${file} bs=1 seek=$(($(stat -c %s ${file}) / 2)) conv=notrunc status=none`]);
+      await assert.rejects(restore(backup), /Restore failed/);
+      assert.equal(state(), changed);
+      execFileSync('sudo', ['mv', `${file}.whole`, file!]);
+      assert.equal(docker('exec', container, 'sh', '-c', 'ls -A /var/lib/clickhouse/backups'), '', 'no copy is left on the volume');
+      return service;
+    }),
+  ),
+);
+
 /** An application with files of every kind of owner in its volume, and a finished backup of them. */
 async function filledVolume(name: string, server: ServerDto, machine: string[]) {
   const app = await imageApp(project.id, server, name);
@@ -254,9 +349,11 @@ const files = await step('a volume backup brings the files back with their owner
   return path;
 });
 
-await step('scheduled backups of the database and of the volume are restored as a check', async () => {
+await step('scheduled backups of the databases, of MinIO and of the volume are restored as a check', async () => {
   await api('PATCH', `/api/services/${database.id}`, { backupSchedule: '* * * * *' });
   await api('PATCH', files, { backupSchedule: '* * * * *' });
+  // A copy of each engine starts beside it, one after another.
+  for (const service of [objects, analytics[0]!]) await api('PATCH', `/api/services/${service.id}`, { backupSchedule: '* * * * *' });
   const checked = await until('a checked backup', 240, async () => {
     const backups = await api<BackupDto[]>('GET', `/api/services/${database.id}/backups`);
     const failed = backups.find((entry) => entry.errorMessage !== null);
@@ -268,9 +365,18 @@ await step('scheduled backups of the database and of the volume are restored as 
     for (const entry of backups) if (entry.errorMessage !== null) throw new Error(entry.errorMessage);
     return backups.some((entry) => entry.checkedAt !== null);
   });
+  for (const service of [objects, analytics[0]!]) {
+    await until(`a checked backup of ${service.name}`, 300, async () => {
+      const backups = await api<BackupDto[]>('GET', `/api/services/${service.id}/backups`);
+      for (const entry of backups) if (entry.errorMessage !== null) throw new Error(entry.errorMessage);
+      return backups.some((entry) => entry.checkedAt !== null);
+    });
+    await api('PATCH', `/api/services/${service.id}`, { backupSchedule: null });
+  }
+  for (const { id } of analytics) await api('DELETE', `/api/services/${id}?removeData=true`);
   await api('PATCH', files, { backupSchedule: null });
   await api('PATCH', `/api/services/${database.id}`, { backupSchedule: null });
-  assert.equal(docker('ps', '-aq', '--filter', 'label=ploy.role=check'), '', 'the container is gone');
+  assert.equal(docker('ps', '-aq', '--filter', 'label=ploy.role=check') + docker('volume', 'ls', '-q', '--filter', 'label=ploy.role=check'), '', 'the containers are gone and so are their volumes');
   return `${((Date.parse(checked.checkedAt!) - Date.parse(checked.finishedAt!)) / 1000).toFixed(0)} s after the backup`;
 });
 
@@ -377,14 +483,17 @@ if (machines.length > 1) {
   await step('a server dies: its applications, database and files start on its standby server, and it returns without them', async () => {
     const [dead, spare] = machines as [(typeof machines)[number], (typeof machines)[number]];
     const there = ['exec', spare.machine, 'docker'];
-    const [db, store] = await Promise.all([filledDatabase('far-db', dead.server), filledVolume('far-files', dead.server, ['exec', dead.machine, 'docker'])]);
+    const inDead = ['exec', dead.machine, 'docker'];
+    const [db, store, bucket] = await Promise.all([filledDatabase('far-db', dead.server), filledVolume('far-files', dead.server, inDead), engine({ type: 'minio', name: 'far-store' }, dead.server, inDead)]);
+    docker(...inDead, 'exec', bucket.container, 'sh', '-c', 'mkdir /data/photos && echo kept > /data/photos/note');
+    await bucket.backUp();
     await api('POST', `/api/applications/${store.app.id}/links`, { serviceId: db.service.id });
     await api('PATCH', `/api/servers/${dead.server.id}`, { standbyServerId: spare.server.id, standbyData: true });
     const running = (args: string[]): string[] => docker(...args, 'ps', '--format', '{{.Names}}').split('\n').filter((name) => /remote-1|far-|moved|stack/.test(name));
     // Without the part that names the deployment.
     const what = (names: string[]): string[] => [...new Set(names.map((name) => name.replace(/-[a-z0-9]{8}-\d+$/, '')))].sort();
     const before = what(running(['exec', dead.machine, 'docker']));
-    assert.equal(before.length, 6, before.join());
+    assert.equal(before.length, 7, before.join());
     docker('pause', dead.machine);
     const died = Date.now();
     await until('everything to move', 900, async () => {
@@ -396,6 +505,7 @@ if (machines.length > 1) {
     const back = Math.round((Date.now() - died) / 1000);
     assert.equal(await db.count(), 50_000);
     assert.equal(await until('the files', 60, () => store.inside(store.state, there)), store.before);
+    assert.equal(docker(...there, 'exec', bucket.container, 'cat', '/data/photos/note'), 'kept', 'MinIO runs on its files there');
     docker('unpause', dead.machine);
     await until('it to return without them', 180, () => running(['exec', dead.machine, 'docker']).length === 0);
     assert.ok(docker('exec', dead.machine, 'docker', 'volume', 'ls', '-q').split('\n').filter((name) => /^ploy-(vol|data)-/.test(name)).length >= 2, 'its volumes are still there');

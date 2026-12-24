@@ -34,6 +34,7 @@ import {
   type PreviewDto,
   type PreviewSettingsDto,
   type ProjectDto,
+  type DnsAccountDto,
   type RegistryDto,
   type ServerDto,
   type ServiceCatalogEntryDto,
@@ -643,6 +644,43 @@ test('registries: admins add verified credentials, never read them back, and oth
     const audit = stores.db.all("SELECT action FROM audit_log WHERE action LIKE 'registry.%' ORDER BY created_at").map((row) => String(row.action));
     assert.deepEqual(audit, ['registry.created', 'registry.created', 'registry.updated', 'registry.updated', 'registry.deleted']);
     assert.ok(stores.db.all('SELECT metadata FROM audit_log').every((row) => !/right-password|rotated-password/.test(String(row.metadata))), 'no secret reaches the audit log');
+  } finally {
+    await h.close();
+  }
+});
+
+test('DNS accounts: only admins see them, a token is tried before it is kept and never comes back', async () => {
+  const h = await harness();
+  try {
+    let zones = ['acme.uz'];
+    h.ctx.dns.client = (token) => ({
+      writableZones: async () => {
+        if (token.startsWith('wrong')) throw new Error('Cloudflare answered 403: Invalid access token');
+        return zones;
+      },
+      point: async () => 'elsewhere',
+    });
+    const input = { name: 'Cloudflare', token: 'right-token-0123456789' };
+    assert.equal((await h.call(h.tokens.developer, 'GET', '/api/dns-accounts')).status, 403);
+    assert.equal((await h.call(h.tokens.developer, 'POST', '/api/dns-accounts', input)).status, 403);
+    const rejected = await h.call<ApiErrorBody>(h.tokens.owner, 'POST', '/api/dns-accounts', { ...input, token: 'wrong-token-0123456789' });
+    assert.deepEqual([rejected.status, rejected.body.error.code], [422, 'dns_token_rejected']);
+    zones = [];
+    assert.equal((await h.call<ApiErrorBody>(h.tokens.owner, 'POST', '/api/dns-accounts', input)).body.error.code, 'dns_no_zones');
+    zones = ['acme.uz'];
+    const created = await h.call<DnsAccountDto>(h.tokens.owner, 'POST', '/api/dns-accounts', input);
+    assert.equal(created.status, 201);
+    assert.deepEqual([created.body.zones, created.body.error], [['acme.uz'], null]);
+    const listed = await h.call<DnsAccountDto[]>(h.tokens.owner, 'GET', '/api/dns-accounts');
+    assert.equal(listed.body.length, 1);
+    assert.ok(!JSON.stringify([created.body, listed.body]).includes('right-token'), 'the token never comes back');
+
+    zones = [];
+    assert.equal((await h.call<DnsAccountDto>(h.tokens.owner, 'POST', `/api/dns-accounts/${created.body.id}/test`)).body.error, 'no_zones');
+    assert.deepEqual((await h.call<DnsAccountDto[]>(h.tokens.rival, 'GET', '/api/dns-accounts')).body, []);
+    assert.equal((await h.call(h.tokens.rival, 'DELETE', `/api/dns-accounts/${created.body.id}`)).status, 404, 'not of another team');
+    assert.equal((await h.call(h.tokens.owner, 'DELETE', `/api/dns-accounts/${created.body.id}`)).status, 200);
+    assert.equal(h.ctx.stores.dnsAccounts.listAll().length, 0);
   } finally {
     await h.close();
   }

@@ -781,6 +781,17 @@ export const updateRegistrySchema = createRegistrySchema.partial();
 export type UpdateRegistryInput = z.infer<typeof updateRegistrySchema>;
 
 // ---------------------------------------------------------------------------
+// DNS accounts
+// ---------------------------------------------------------------------------
+
+export const createDnsAccountSchema = z.object({
+  name: nameSchema,
+  /** A Cloudflare API token with Zone: Read and DNS: Edit. */
+  token: z.string().trim().regex(/^[\w-]{20,200}$/),
+});
+export type CreateDnsAccountInput = z.infer<typeof createDnsAccountSchema>;
+
+// ---------------------------------------------------------------------------
 // Notifications
 // ---------------------------------------------------------------------------
 

@@ -9,6 +9,7 @@ import { ApiTokenStore, PasskeyStore, SessionStore, UserStore } from './identity
 import { BackupStore, CronStore, DomainStore, EnvStore, InstallationStore, LinkStore, MetricStore, ServiceStore, VolumeBackupStore, VolumeStore } from './resources.ts';
 import { GitProviderStore } from './git.ts';
 import { NotificationStore } from './notifications.ts';
+import { DnsAccountStore } from './dns.ts';
 import { RegistryStore } from './registries.ts';
 import { S3DestinationStore } from './s3.ts';
 import { ServerStore } from './servers.ts';
@@ -45,6 +46,7 @@ export interface Stores {
   notifications: NotificationStore;
   s3: S3DestinationStore;
   registries: RegistryStore;
+  dnsAccounts: DnsAccountStore;
   storageKeys: StorageKeyStore;
   storageBuckets: StorageBucketStore;
   ai: AiStore;
@@ -81,6 +83,7 @@ export function createStores(db: Database, secrets: Secrets): Stores {
     notifications: new NotificationStore(db, secrets),
     s3: new S3DestinationStore(db, secrets),
     registries: new RegistryStore(db, secrets),
+    dnsAccounts: new DnsAccountStore(db, secrets),
     storageKeys: new StorageKeyStore(db, secrets),
     storageBuckets: new StorageBucketStore(db),
     ai: new AiStore(db),
@@ -95,6 +98,7 @@ export type * from './apps.ts';
 export type * from './git.ts';
 export type * from './identity.ts';
 export type * from './notifications.ts';
+export type * from './dns.ts';
 export type * from './registries.ts';
 export type * from './s3.ts';
 export type * from './resources.ts';

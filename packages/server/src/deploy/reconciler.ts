@@ -141,13 +141,14 @@ export class Reconciler {
     const arriving = stores.servers.moves().filter((move) => move.toServerId === serverId).flatMap((move) => move.services);
     const serviceIds = new Set([...services.map((service) => service.id), ...arriving]);
     for (const service of services) {
-      if (service.status === 'provisioning' || service.status === 'restarting') continue;
+      if (service.status === 'provisioning' || service.status === 'restarting' || this.ctx.services.isHeld(service)) continue;
       const container = byName.get(service.containerName);
       if (service.status === 'stopped') continue;
       if (container === undefined) {
         void this.ctx.services.provision(service.id);
         continue;
       }
+      if (container.State === 'paused') await this.ctx.services.thaw(service, docker);
       if (container.State === 'exited' || container.State === 'created') await docker.startContainer(container.Id).catch(() => undefined);
       const inspect = await docker.inspectContainer(container.Id);
       const health = inspect?.State.Health?.Status;

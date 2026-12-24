@@ -373,11 +373,13 @@ export class PanelStandby {
       stores.servers.swapLocal(old.id, here.id, { host: primary.publicIp, sealedPrivateKey: secrets.seal(keys.privateKey, 'ssh'), publicKey: keys.publicKey });
       stores.settings.setRaw(REPLACED_KEY, JSON.stringify([...this.replaced(), { installation: primary.installation, serverId: old.id, publicKey: keys.publicKey } satisfies Replaced]));
       stores.settings.setRaw(STATE_KEY, null);
+      this.ctx.dns.panelMoved(primary.publicIp);
       stores.audit.record({ teamId: here.teamId, userId: null, action: 'server.failover', targetType: 'server', targetId: old.id, targetName: old.name, metadata: { to: here.name, panel: true } });
     });
     rmSync(taken(config.dataDir));
     logger.warn('This panel has taken over from the one that died', { from: old.name, to: here.name });
-    notifier.panelTookOver(stores.servers.get(old.id)!, stores.servers.get(here.id)!);
+    // The panel starts meanwhile: a DNS provider that does not answer must not keep it.
+    void this.ctx.dns.follow().then((switched) => notifier.panelTookOver(stores.servers.get(old.id)!, stores.servers.get(here.id)!, switched));
     return stores.servers.get(old.id)!;
   }
 

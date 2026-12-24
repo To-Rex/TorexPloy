@@ -23,11 +23,14 @@ test('a scheduled backup is restored into a throwaway container once a week, and
   const created: { name: string; spec: { Labels: Record<string, string>; HostConfig: Record<string, unknown> } }[] = [];
   const removed: { name: string; volumes: boolean | undefined }[] = [];
   const restoredIn: string[] = [];
+  const volumesRemoved: string[] = [];
   let comesBack = 'x'.repeat(1000);
   const docker = {
     createContainer: async (name: string, spec: (typeof created)[number]['spec']) => (created.push({ name, spec }), 'id'),
     startContainer: async () => undefined,
     inspectContainer: async () => ({ State: { Running: true, Health: { Status: 'healthy' } } }),
+    ensureVolume: async () => undefined,
+    removeVolume: async (name: string) => void volumesRemoved.push(name),
     removeContainer: async (name: string, options: { volumes?: boolean }) => void removed.push({ name, volumes: options.volumes }),
     putArchive: async (_name: string, _dir: string, body: AsyncIterable<Buffer>) => {
       for await (const _chunk of body);
@@ -69,7 +72,8 @@ test('a scheduled backup is restored into a throwaway container once a week, and
   const { name, spec } = created[0]!;
   assert.ok(name !== 'ploy-db' && restoredIn.every((target) => target === name), 'never into the database itself');
   assert.equal(spec.HostConfig.NetworkMode, 'none');
-  assert.equal(spec.HostConfig.Mounts, undefined, 'never on the volume of the database');
+  assert.deepEqual(spec.HostConfig.Mounts, [{ Type: 'volume', Source: name, Target: '/var/lib/postgresql/data' }], 'never on the volume of the database');
+  assert.ok(volumesRemoved.length > 0 && volumesRemoved.every((volume) => volume === name));
   assert.equal(spec.Labels['ploy.service'], undefined);
   assert.deepEqual(removed.at(-1), { name, volumes: true });
   assert.ok(removed.every((entry) => entry.name === name));

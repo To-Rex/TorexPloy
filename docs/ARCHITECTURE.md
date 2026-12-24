@@ -63,7 +63,7 @@ packages/
     src/services/   DB katalogi (postgres, mysql, mariadb, mongo, redis, rabbitmq, minio, clickhouse), backup
     src/github/     GitHub App (manifest flow), JWT RS256, installation token, webhook, commit status, PR izohi
     src/previews/   PR preview'lar: `pull_request` webhook, ota ilovadan nusxa, limit, o'chirish
-    src/domains/    avtomatik manzil (apps domeni yoki sslip.io), DNS/TLS tekshiruvi
+    src/domains/    avtomatik manzil (apps domeni yoki sslip.io), DNS/TLS tekshiruvi, Cloudflare yozuvlari
     src/templates/  bir bosishda o'rnatiladigan ilovalar katalogi va o'rnatuvchi
     src/compose/    Docker Compose: faylni xavfsiz qayta yozish (tarmoq, alias, label) va `docker compose` dvigateli
     src/terminal/   konteynerga veb-terminal (WebSocket ↔ Docker exec TTY)
@@ -806,7 +806,7 @@ yoziladi va bildirishnoma yuboriladi. Saqlash muddati tugagan nusxalar ikkala jo
 yo'qolgan bo'lsa, yuklab olish va tiklash S3'dan ishlaydi.
 
 Tiklash tekshiruvi (`ServiceManager.checkBackup`): jadval boʻyicha olingan nusxa haftada bir marta oʻsha image’dan
-yaratilgan vaqtinchalik konteynerga (`NetworkMode: none`, oʻz anonim diski, bitta yadro, past ustuvorlik) tiklanadi va
+yaratilgan vaqtinchalik konteynerga (`NetworkMode: none`, oʻzining vaqtinchalik diski, bitta yadro, past ustuvorlik) tiklanadi va
 undan qayta dump olinadi: ayrim engine’lar faylning yarmini oʻqib ham “muvaffaqiyatli” deydi, shuning uchun hajm
 solishtiriladi. Tekshiruvlar navbat bilan ishlaydi; keyingi muddat `services.backup_check_due` da (muvaffaqiyatdan keyin
 7 kun, xatodan keyin 1 kun).
@@ -826,6 +826,18 @@ Redis faqat ishga tushayotganda nusxani oʻqiydi. Shuning uchun tiklash (`servic
 `redis-check-rdb` bilan tekshiradi, undan yangi `appendonlydir` yasaydi, AOF oʻchirilgan paytda eskisi bilan
 almashtiradi va konteynerni qayta ishga tushiradi (`BackupSpec.restart`).
 
+**MinIO** (`FilesBackupSpec`) fayllarni joyida oʻzgartirmaydi, har safar yangisini yozib almashtiradi. Shuning uchun
+nusxa ikki qadamda olinadi: konteyner muzlatiladi (`docker pause`) va yordamchi konteyner barcha fayllarga hard link
+ochadi, keyin MinIO ishlayveradi, link’lar esa oʻqib boʻlinadi. Toʻxtash fayllar soniga bogʻliq (million faylga
+taxminan bir daqiqa), hajmiga emas; 5 daqiqadan oshsa, nusxa xato bilan tugaydi. Tiklashda arxiv disk yoniga ochiladi,
+MinIO faqat nomlar almashtirilayotganda toʻxtaydi va yangi fayllarda ishga tushmasa, eskilari qaytariladi. Muzlatilgani
+`settings` da belgilanadi (`frozen:<konteyner>`): panel shu lahzada toʻxtasa, reconciler konteynerni davom ettiradi.
+
+**ClickHouse** oʻzining `BACKUP ALL` / `RESTORE ALL` buyruqlari bilan ishlaydi (jadvallar, view’lar, foydalanuvchilar;
+`system` jurnallari kirmaydi). Nusxa avval maʼlumot yonidagi diskka yoziladi, joy yetmasa boshlanmaydi. Tiklashda
+mavjud bazalar oʻchirilmaydi, `ploy_old_<vaqt>_` nomi bilan chetga olinadi: tiklash yiqilsa oʻz nomiga qaytadi,
+muvaffaqiyatli boʻlsa oʻchiriladi. Server yarmida oʻchib qolsa ham eski maʼlumot shu nom ostida turadi.
+
 ### 7.2.1 Oʻlgan serverdan koʻchish
 
 `servers/failover.ts`, har 30 soniyada, faqat zaxira serveri (`servers.standby_server_id`) tanlangan serverlar uchun.
@@ -840,6 +852,12 @@ qaralganda ham 80-port javob bermaydi. Bittasi yetarli emas: bu yoʻldagi uzilis
   Hammasi tayyor boʻlsa, bitta tranzaksiya `server_id` ni almashtiradi va deploy navbatga qoʻyiladi. Panel yarmida
   toʻxtasa, guruh boshidan boshlanadi. Uchinchi urinish oxirgisidan oldingi nusxani oladi. Server bungacha qaytsa,
   koʻchish bekor boʻladi: undagi maʼlumot har qanday nusxadan yangi.
+- **DNS** (`domains/dns.ts`, `domains/cloudflare.ts`): xuddi shu tranzaksiya koʻchgan ilovaning oʻz domenlariga oʻlgan
+  serverning manzilini yozib qoʻyadi (`domains.moved_from`, migratsiya 28). `DnsSwitch.follow` shu jamoaning Cloudflare
+  hisobi bilan yozuvni yangi manzilga oʻtkazadi va belgini oʻchiradi; Cloudflare javob bermasa, 5 daqiqadan keyin qayta
+  urinadi. Faqat eski manzilga qaragan yozuv oʻzgaradi. CNAME yoki wildcard’ga tayangan domenga alohida yozuv bitta
+  `batch` soʻrovida ochiladi. Token saqlashdan oldin boʻsh yozuv yuborib sinaladi: huquq boʻlmasa 403, boʻlsa 400 keladi
+  va hech narsa yaratilmaydi. Panel oʻrnini boshqa mashina egallasa, uning domeni ham shu yoʻl bilan oʻtadi.
 - **Server keyin qaytsa,** reconciler koʻchganlarning konteynerlarini “yetim” deb olib tashlaydi, volume’larga tegmaydi.
 
 ### 7.2.2 Zaxira panel
@@ -877,8 +895,8 @@ diagnostika esa yoʻqolmaydi.
   panel egallaydi (7.2.2), oxirgi 5 daqiqadagi oʻzgarishlar yoʻqolishi mumkin. Tanlanmasa, nusxadan tiklash bor (7.2).
   Shu vaqt ichida deploy va cron ishlamaydi.
 - **Koʻchish uzilishsiz emas.** Nusxalar (`replicas`) bitta serverda turadi. Server oʻlsa, ilovalar bir necha daqiqadan
-  keyin zaxira serverda ishga tushadi (7.2.1), bazalar oxirgi nusxa holatida. Oʻz domenlarining DNS yozuvini egasi
-  almashtiradi. Uzilishsiz baza kerak boʻlsa, replikatsiyali tashqi baza ishlating.
+  keyin zaxira serverda ishga tushadi (7.2.1), bazalar oxirgi nusxa holatida. Cloudflare ulanmagan boʻlsa, oʻz
+  domenlarining DNS yozuvini egasi almashtiradi. Uzilishsiz baza kerak boʻlsa, replikatsiyali tashqi baza ishlating.
 - **Docker soketi serverdagi root huquqi demakdir.** Panelni egallagan odam unga ulangan barcha serverlarni egallaydi.
   Bu shunday panellarning hammasiga xos, kamaytirish yoʻllari: panelni ilovalarsiz alohida kichik serverga qoʻying,
   ilovalarni SSH serverlarda ishlating, 2FA yoki passkey yoqing, panelga faqat HTTPS domen orqali kiring.
@@ -889,7 +907,7 @@ diagnostika esa yoʻqolmaydi.
 
 - Tuzilma Dokploy'nikiga mos: chap panelda ikki guruh bor.
   - **Asosiy:** Loyihalar, Joylashtirishlar, Monitoring, Rejalashtirilgan vazifalar, Docker, Proksi.
-  - **Sozlamalar:** Veb-server, Serverlar, Profil, Xavfsizlik, Jamoa, Git, Registrlar, S3 manzillar, Bildirishnomalar, API tokenlar, Audit.
+  - **Sozlamalar:** Veb-server, Serverlar, Profil, Xavfsizlik, Jamoa, Git, Registrlar, DNS, S3 manzillar, Bildirishnomalar, API tokenlar, Audit.
   - Panel ikonkalar qatoriga yigʻiladi; tanlov `localStorage`da saqlanadi.
 - Har bir sahifa bitta shablonda (`components/Frame.tsx`: `Frame`, `Card`, `SaveFooter`): och kulrang fon ustida sarlavha (belgi, nom, qisqa tavsif, asosiy amallar), pastida oq kartalar. Sahifani oʻrab turuvchi ramka yoʻq: ekrandagi har bir chegara bitta kartani bildiradi.
   - Ilova, baza, server va joylashtirish sahifalari bir xil sarlavha bilan boshlanadi: belgi, nom, holat (yorliq koʻrinishida), manba va server; pastida tagiga chizilgan tablar.

@@ -677,7 +677,7 @@ export const guide: GuideContent = {
               items: [
                 {
                   title: 'Baza → Rezerv nusqalar → Rezerv nusqa jaratıw',
-                  text: 'PostgreSQL, MySQL, MariaDB, MongoDB hám Redis ushın. Nusqa dizimde kólemi hám waqtı menen shıǵadı; onı **júklep alıw** yamasa **tiklew** múmkin (Redis — tek júklep alıw).',
+                  text: 'PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse hám MinIO ushın. Nusqa dizimde kólemi hám waqtı menen shıǵadı; onı **júklep alıw** yamasa **tiklew** múmkin.',
                 },
                 {
                   title: 'Avtomat keste',
@@ -992,6 +992,7 @@ export const guide: GuideContent = {
                 '**Waqıt zonası** — pútkil instanciya ushın bir IANA zonası: paneldegi sáneler, cron hám rezerv nusqa kesteleri, konteynerlerdiń `TZ` ózgeriwshisi. Joqarıdaǵı saattan da ózgertiwge boladı.',
                 '**Obrazlardı saqlaw** — hár bir qosımsha ushın neshe sońǵı obraz saqlansın (artqa qaytarıw ushın).',
                 '**Registrler** — Docker Hub, GHCR hám jeke registr loginleri: jeke obrazlardı júklep alıw ushın.',
+                '**DNS** — Cloudflare akkauntı: server isten shıǵıp, qollanbalar rezerv serverge kóshse, domenler de ózi ótedi.',
                 '**S3 mánzilleri** — rezerv nusqalar jiberiletuǵın sırtqı saqlaǵıshlar.',
                 '**Git** — GitHub App: bir basıwda jaratıladı, vebxuk hám ruqsatlar avtomat túrde sazlanadı. GitLab (gitlab.com yamasa óz serverińiz) hám Bitbucket access token menen jalǵanadı; token shifrlanǵan túrde saqlanadı hám brauzerge qaytarılmaydı.',
               ],

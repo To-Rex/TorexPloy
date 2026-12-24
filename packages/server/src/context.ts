@@ -13,6 +13,7 @@ import type { Deployer } from './deploy/deployer.ts';
 import type { DbConsole } from './database/console.ts';
 import type { Reconciler } from './deploy/reconciler.ts';
 import type { DomainChecker } from './domains/checker.ts';
+import type { DnsSwitch } from './domains/dns.ts';
 import type { GitProviders } from './git/service.ts';
 import type { GithubApp } from './github/app.ts';
 import type { StepUps } from './http/stepup.ts';
@@ -61,6 +62,7 @@ export interface Context {
   alerts: ResourceAlerts;
   panelBackup: PanelBackup;
   domains: DomainChecker;
+  dns: DnsSwitch;
   cron: CronRunner;
   maintenance: Maintenance;
   notifier: Notifier;

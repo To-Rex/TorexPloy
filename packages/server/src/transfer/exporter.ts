@@ -63,7 +63,9 @@ type ServiceData = 'dump' | 'files' | 'objects' | null;
 export function serviceDataKind(service: ServiceRecord, include: TransferInclude): ServiceData {
   if (service.type === 'files') return include.storage ? (service.status === 'running' ? 'objects' : 'files') : null;
   if (!include.databases) return null;
-  return catalogEntry(service.type).backup !== null && service.status === 'running' ? 'dump' : 'files';
+  // An engine that is backed up by its files is exported by them too, which older panels can read.
+  const spec = catalogEntry(service.type).backup;
+  return spec !== null && spec.files !== true && service.status === 'running' ? 'dump' : 'files';
 }
 
 function domainOf(domain: { host: string; path: string; stripPath: boolean; https: boolean; port: number | null; serviceName: string | null; redirectTo: string | null }): ManifestDomain {

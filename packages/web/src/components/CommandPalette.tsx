@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { BookOpen, Activity, BellRing, Boxes, CalendarClock, Container, FolderKanban, Languages, Moon, Network, Package, Plus, Rocket, ScrollText, Search, Server, Settings, SquareTerminal, Variable } from 'lucide-react';
+import { BookOpen, Activity, BellRing, Boxes, CalendarClock, Container, FolderKanban, Languages, Moon, Network, Package, Plus, Rocket, ScrollText, Search, Server, Settings, SquareTerminal, Variable, Waypoints } from 'lucide-react';
 import { LOCALE_INFO, LOCALES, roleAtLeast } from '@ploy/shared';
 import { api } from '../lib/api.ts';
 import { LOCALE_NAMES, useI18n } from '../i18n/index.tsx';
@@ -74,6 +74,7 @@ export function CommandPalette({ open, onClose, onNewProject }: { open: boolean;
         ? [
             { id: 'p-notifications', group: m.palette.pages, label: m.settings.nav.notifications, icon: <BellRing />, run: go('/settings/notifications') },
             { id: 'p-registries', group: m.palette.pages, label: m.settings.nav.registries, icon: <Package />, run: go('/settings/registries') },
+            { id: 'p-dns', group: m.palette.pages, label: m.settings.nav.dns, icon: <Waypoints />, run: go('/settings/dns') },
           ]
         : []),
       ...(projects.data ?? []).map((project) => ({ id: project.id, group: m.palette.projects, label: project.name, icon: <FolderKanban />, run: go(`/projects/${project.id}`) })),

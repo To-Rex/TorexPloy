@@ -9,15 +9,21 @@
  * Backups stream straight from `docker exec` stdout to a file on the control
  * plane (gzip where the engine does not compress itself); nothing is buffered
  * in memory, so multi-gigabyte databases are fine.
+ *
+ * An engine that keeps plain files and only ever replaces them whole (MinIO)
+ * is copied through a helper container instead: it stands still for as long
+ * as it takes to hard-link every file, and the links are read while it goes
+ * on working. A restore unpacks beside the data and swaps the two by name.
  */
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Transform, type Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import type { CreateServiceInput } from '@ploy/shared';
 import { emit, type Context } from '../context.ts';
+import type { DockerClient } from '../docker/client.ts';
 import { CHECK_ROLE, idPart, LABEL_MANAGED, LABEL_PROJECT, LABEL_ROLE, LABEL_SERVICE, LABEL_TEAM, projectNetwork, serviceContainer, serviceVolume } from '../docker/naming.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { newId } from '../lib/ids.ts';
@@ -25,6 +31,7 @@ import { S3Client } from '../lib/s3.ts';
 import { createTar, tarSingleFile, type TarEntry } from '../lib/tar.ts';
 import type { BackupRecord, ProjectRecord, ServiceRecord } from '../store/index.ts';
 import { APP_CAPABILITIES } from '../deploy/deployer.ts';
+import { HELPER_MOUNT, withVolumeHelper } from '../volumes/backups.ts';
 import { catalogEntry, credentialFields, type ContainerTemplate } from './catalog.ts';
 
 const HEALTH_TIMEOUT_MS = 4 * 60_000;
@@ -32,12 +39,19 @@ const DAY_MS = 24 * 3_600_000;
 /** How often a scheduled backup is proven by restoring it; one that did not restore is followed up the next day. */
 const CHECK_EVERY_MS = 7 * DAY_MS;
 const GIB = 1024 ** 3;
+const TRANSFER_TIMEOUT_MS = 6 * 3_600_000;
+// shortcut: an engine stands still while its files are linked (a minute for about a million), upgrade by linking before the freeze and again only what changed.
+const FREEZE_TIMEOUT_MS = 5 * 60_000;
+/** `each <command> <from> <to>`: hand everything in a directory to `cp -al` or `mv`, except the platform's own directories. */
+const EACH_FILE = 'each() { for f in "$2"/* "$2"/.[!.]*; do case "$f" in */.ploy-*) continue ;; esac; [ -e "$f" ] || [ -L "$f" ] || continue; $1 "$f" "$3/" || return 1; done; }; ';
 
 export class ServiceManager {
   private readonly ctx: Context;
   private readonly busy = new Set<string>();
   /** Restore checks run one after another: they come in a bunch, at the hour backups are scheduled for. */
   private checks: Promise<void> = Promise.resolve();
+  /** Containers that a backup or a restore of files holds still right now: nobody else may start or resume them. */
+  private readonly held = new Set<string>();
 
   constructor(ctx: Context) {
     this.ctx = ctx;
@@ -286,6 +300,13 @@ export class ServiceManager {
     const spec = catalogEntry(service.type).backup;
     if (spec === null) throw new AppError('bad_request', `${catalogEntry(service.type).label} does not support backups`);
     const docker = await this.ctx.connections.docker(service.serverId);
+    if (spec.files === true) {
+      await this.withSnapshot(service, docker, async (helper, directory) => {
+        const limit = signal ?? AbortSignal.timeout(TRANSFER_TIMEOUT_MS);
+        await pipeline(await docker.getArchive(helper, directory, limit), createGzip({ level: 6 }), createWriteStream(path, { mode: 0o600 }), { signal: limit });
+      });
+      return (await stat(path)).size;
+    }
     const { execId, output } = await docker.execStream(service.containerName, spec.dump(service.credentials), undefined, signal);
     let stderr = '';
     const stdoutOnly = new Transform({
@@ -321,7 +342,7 @@ export class ServiceManager {
       stores.backups.finish(record.id, { status: 'succeeded', filePath: fileName, sizeBytes: size });
       await this.uploadBackup(service, record.id, path, size, fileName);
       await this.pruneBackups(service);
-      if (record.trigger === 'schedule' && spec.restore !== null) this.checks = this.checks.then(() => this.checkBackup(service, record.id));
+      if (record.trigger === 'schedule') this.checks = this.checks.then(() => this.checkBackup(service, record.id));
     } catch (error) {
       await rm(path, { force: true });
       stores.backups.finish(record.id, { status: 'failed', error: errorMessage(error) });
@@ -410,22 +431,31 @@ export class ServiceManager {
     // shortcut: the unpacked size is guessed at ten times the backup's, upgrade by asking the engine for its data size.
     const host = stores.metrics.latestHost(service.serverId);
     const memory = (service.memoryLimitMb ?? 1024) * 1024 ** 2;
-    if (host === undefined || host.memTotal - host.memUsed < memory || host.diskTotal - host.diskUsed < backup.sizeBytes * 10 + 5 * GIB) {
+    const unpacked = backup.sizeBytes * (catalogEntry(service.type).backup?.files === true ? 2 : 10);
+    if (host === undefined || host.memTotal - host.memUsed < memory || host.diskTotal - host.diskUsed < unpacked + 5 * GIB) {
       logger.info('A backup was not tried out: the server has too little free memory or disk for it', { serviceId: service.id });
       return;
     }
-    const copy = { ...service, containerName: `ploy-check-${idPart(service.id, 10)}` };
+    // The volume is its own as well: a restore of files works on the volume, and that must never be the service's.
+    const name = `ploy-check-${idPart(service.id, 10)}`;
+    const copy = { ...service, containerName: name, volumeName: name };
     const again = join(this.backupDir(service.id), `${backupId}.check`);
     try {
       const docker = await connections.docker(service.serverId);
-      const base = this.containerBase(catalogEntry(service.type).container(service.version, service.credentials));
-      await docker.removeContainer(copy.containerName, { force: true, volumes: true });
+      const template = catalogEntry(service.type).container(service.version, service.credentials);
+      const base = this.containerBase(template);
+      const clear = async (): Promise<void> => {
+        await docker.removeContainer(name, { force: true, volumes: true });
+        await docker.removeVolume(name);
+      };
+      await clear();
       try {
+        await docker.ensureVolume(name, { [LABEL_MANAGED]: 'true', [LABEL_ROLE]: CHECK_ROLE });
         await docker.createContainer(copy.containerName, {
           ...base,
           Labels: { [LABEL_MANAGED]: 'true', [LABEL_ROLE]: CHECK_ROLE },
           // It gives way to everything else on the server.
-          HostConfig: { ...base.HostConfig, Memory: memory, NanoCpus: 1e9, CpuShares: 128, NetworkMode: 'none' },
+          HostConfig: { ...base.HostConfig, Memory: memory, NanoCpus: 1e9, CpuShares: 128, NetworkMode: 'none', Mounts: [{ Type: 'volume', Source: name, Target: template.mountPath }] },
         });
         await docker.startContainer(copy.containerName);
         await this.waitHealthy(copy);
@@ -434,7 +464,7 @@ export class ServiceManager {
         if (size < backup.sizeBytes / 2) throw new Error(`only ${size} of ${backup.sizeBytes} bytes came back`);
       } finally {
         await rm(again, { force: true });
-        await docker.removeContainer(copy.containerName, { force: true, volumes: true });
+        await clear();
       }
       stores.backups.setChecked(backupId);
       stores.backups.setCheckDue(service.id, Date.now() + CHECK_EVERY_MS);
@@ -466,11 +496,11 @@ export class ServiceManager {
     const spec = catalogEntry(service.type).backup;
     if (spec === null) throw new AppError('bad_request', 'This service type does not support restore');
     const docker = await this.ctx.connections.docker(service.serverId);
+    if (spec.files === true) return this.restoreFiles(service, docker, stream);
     const name = `ploy-restore.${spec.extension}${spec.gzip ? '.gz' : ''}`;
     const archive = tarSingleFile(name, size, stream);
-    const { Readable } = await import('node:stream');
-    await docker.putArchive(service.containerName, '/tmp', Readable.from(archive), { timeoutMs: 6 * 3_600_000 });
-    const result = await docker.exec(service.containerName, spec.restore(service.credentials, `/tmp/${name}`), { timeoutMs: 6 * 3_600_000 });
+    await docker.putArchive(service.containerName, '/tmp', Readable.from(archive), { timeoutMs: TRANSFER_TIMEOUT_MS });
+    const result = await docker.exec(service.containerName, spec.restore(service.credentials, `/tmp/${name}`), { timeoutMs: TRANSFER_TIMEOUT_MS });
     await docker.exec(service.containerName, ['rm', '-f', `/tmp/${name}`]).catch(() => undefined);
     if (result.exitCode !== 0) {
       throw new AppError('bad_request', `Restore failed: ${(result.stderr || result.stdout).trim().split('\n').slice(-3).join(' ')}`);
@@ -479,5 +509,102 @@ export class ServiceManager {
       await docker.restartContainer(service.containerName, 60);
       await this.waitHealthy(service);
     }
+  }
+
+  // ------------------------------------ engines that are backed up by their files
+
+  isHeld(service: ServiceRecord): boolean {
+    return this.held.has(service.containerName);
+  }
+
+  /** Run `work` while nothing else may touch the service's container. */
+  private async hold(service: ServiceRecord, work: () => Promise<void>): Promise<void> {
+    if (this.held.has(service.containerName)) throw new AppError('conflict', 'A backup or a restore of this service is running', { params: { reason: 'backup_running' } });
+    this.held.add(service.containerName);
+    try {
+      await work();
+    } finally {
+      this.held.delete(service.containerName);
+    }
+  }
+
+  /** Resume a container that a backup froze: right after, or from the reconciler when that failed or the panel stopped in between. */
+  async thaw(service: ServiceRecord, docker: DockerClient): Promise<void> {
+    const mark = `frozen:${service.containerName}`;
+    if (this.ctx.stores.settings.getRaw(mark) === null) return;
+    await docker.unpauseContainer(service.containerName);
+    this.ctx.stores.settings.setRaw(mark, null);
+  }
+
+  /** A shell whose working directory is the service's volume; a script that fails throws. */
+  private withVolume(service: ServiceRecord, docker: DockerClient, work: (helper: string, run: (script: string, timeoutMs?: number) => Promise<void>) => Promise<void>): Promise<void> {
+    return withVolumeHelper(this.ctx, docker, { source: service.volumeName, mode: 'rw', name: `ploy-files-${idPart(service.id, 10)}` }, (helper) =>
+      work(helper, async (script, timeoutMs = TRANSFER_TIMEOUT_MS) => {
+        const { exitCode, stderr } = await docker.exec(helper, ['sh', '-c', `set -e; cd ${HELPER_MOUNT}; ${script}`], { timeoutMs });
+        if (exitCode !== 0) throw new AppError('bad_request', `The files of the service could not be prepared: ${stderr.trim().slice(0, 500)}`);
+      }),
+    );
+  }
+
+  /** Hand `work` a directory with every file of the service as of one moment. */
+  private withSnapshot(service: ServiceRecord, docker: DockerClient, work: (helper: string, directory: string) => Promise<void>): Promise<void> {
+    return this.withVolume(service, docker, async (helper, run) => {
+      await run('rm -rf .ploy-snapshot; mkdir -p .ploy-snapshot/data');
+      try {
+        await this.hold(service, async () => {
+          if ((await docker.inspectContainer(service.containerName))?.State.Paused === true) throw new AppError('conflict', 'The container of this service is paused');
+          this.ctx.stores.settings.setRaw(`frozen:${service.containerName}`, 'true');
+          try {
+            await docker.pauseContainer(service.containerName);
+            await run(`${EACH_FILE}each 'cp -al' . .ploy-snapshot/data`, FREEZE_TIMEOUT_MS);
+          } finally {
+            await this.thaw(service, docker).catch((error: unknown) =>
+              this.ctx.logger.warn('Could not resume a service after its backup; trying again within a minute', { serviceId: service.id, error: errorMessage(error) }),
+            );
+          }
+        });
+        await work(helper, `${HELPER_MOUNT}/.ploy-snapshot/data`);
+      } finally {
+        await run('rm -rf .ploy-snapshot').catch(() => undefined);
+      }
+    });
+  }
+
+  /**
+   * Put a backup's files in place of the service's. The engine is down only for the renames; if it does not start on
+   * the new files, the old ones come back. If the server dies in between, they are in `.ploy-replaced-*` on the volume
+   * and stay there until a restore succeeds.
+   */
+  private restoreFiles(service: ServiceRecord, docker: DockerClient, stream: AsyncIterable<Buffer>): Promise<void> {
+    return this.withVolume(service, docker, (helper, run) =>
+      this.hold(service, async () => {
+        const old = `.ploy-replaced-${Date.now()}`;
+        try {
+          await run(`rm -rf .ploy-restore; mkdir .ploy-restore ${old}`);
+          await docker.putArchive(helper, `${HELPER_MOUNT}/.ploy-restore`, Readable.from(stream), { timeoutMs: TRANSFER_TIMEOUT_MS });
+          await run('[ -n "$(ls -A .ploy-restore/data)" ]');
+          await docker.stopContainer(service.containerName, 60);
+          let emptied = false;
+          try {
+            await run(`${EACH_FILE}each mv . ${old}`);
+            emptied = true;
+            await run(`${EACH_FILE}each mv .ploy-restore/data .`);
+            await docker.startContainer(service.containerName);
+            await this.waitHealthy(service);
+          } catch (error) {
+            await docker.stopContainer(service.containerName, 60);
+            // Until every old file was out of the way, what still lies in place is an old one too.
+            await run(`${EACH_FILE}${emptied ? 'mkdir .ploy-restore/failed; each mv . .ploy-restore/failed; ' : ''}each mv ${old} .`);
+            await docker.startContainer(service.containerName);
+            await this.waitHealthy(service);
+            throw error;
+          }
+          await run('rm -rf .ploy-replaced-*');
+        } finally {
+          // `rmdir` only takes it when nothing of the service is left in it.
+          await run(`rm -rf .ploy-restore; rmdir ${old}`).catch(() => undefined);
+        }
+      }),
+    );
   }
 }

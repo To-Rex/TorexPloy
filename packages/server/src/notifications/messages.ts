@@ -22,6 +22,7 @@ export interface MessageTexts {
   movedFromBackup: string;
   movedNot: string;
   movedDns: string;
+  dnsSwitched: string;
   diskFull: string;
   diskFilling: string;
   diskHint: string;
@@ -52,6 +53,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     movedFromBackup: 'Maʼlumoti oxirgi zaxira nusxadan, undan keyingi oʻzgarishlar yoʻq: {names}',
     movedNot: 'Koʻchirilmadi (diski yoki bazasining zaxira nusxasi yoʻq yoki tiklash yoqilmagan): {names}',
     movedDns: 'DNS’da bu domenlarni {ip} manziliga yoʻnaltiring: {hosts}',
+    dnsSwitched: 'DNS yozuvi {ip} manziliga oʻzi almashtirildi: {hosts}',
     diskFull: '💽 {server}: disk {percent}% toʻldi, {free} GB qoldi',
     diskFilling: '📈 {server}: disk shu surʼatda taxminan {days} kunda toʻladi (hozir {percent}%)',
     diskHint: 'Ishlatilmayotgan image va build keshini server sahifasidagi “Tozalash” oʻchiradi.',
@@ -93,6 +95,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     movedFromBackup: 'Данные из последней резервной копии, более поздних изменений нет: {names}',
     movedNot: 'Не перенесены (у диска или базы нет резервной копии либо восстановление не включено): {names}',
     movedDns: 'Направьте в DNS эти домены на {ip}: {hosts}',
+    dnsSwitched: 'Записи DNS уже переключены на {ip}: {hosts}',
     diskFull: '💽 {server}: диск заполнен на {percent}%, осталось {free} ГБ',
     diskFilling: '📈 {server}: при таком темпе диск заполнится примерно через {days} дн. (сейчас {percent}%)',
     diskHint: 'Неиспользуемые образы и кэш сборки удаляет «Очистить» на странице сервера.',
@@ -134,6 +137,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     movedFromBackup: 'Data is from the last backup, changes made after it are missing: {names}',
     movedNot: 'Not moved (a volume or database has no backup, or restoring is off): {names}',
     movedDns: 'Point these domains to {ip} in DNS: {hosts}',
+    dnsSwitched: 'DNS records already switched to {ip}: {hosts}',
     diskFull: '💽 {server}: the disk is {percent}% full, {free} GB left',
     diskFilling: '📈 {server}: at this pace the disk will be full in about {days} days (now {percent}%)',
     diskHint: '“Clean up” on the server’s page removes unused images and build cache.',

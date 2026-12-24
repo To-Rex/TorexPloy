@@ -360,7 +360,7 @@ export const guide: GuideContent = {
             {
               type: "steps",
               items: [
-                { title: "Baza → Zaxira nusxalar → Zaxira nusxa yaratish", text: "PostgreSQL, MySQL, MariaDB, MongoDB va Redis uchun. Nusxa roʻyxatda hajmi va vaqti bilan chiqadi; **yuklab olish** yoki **tiklash** mumkin (Redis — faqat yuklab olish)." },
+                { title: "Baza → Zaxira nusxalar → Zaxira nusxa yaratish", text: "PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse va MinIO uchun. Nusxa roʻyxatda hajmi va vaqti bilan chiqadi; **yuklab olish** yoki **tiklash** mumkin." },
                 { title: "Avtomatik jadval", text: "Cron ifodasi (server mintaqasida) va saqlash soni (1–365): eskilari oʻzi oʻchiriladi." },
                 { title: "Tashqi manzil", text: "[Sozlamalar → S3 manzillar](/settings/storage)da AWS S3, Cloudflare R2, MinIO… yoki loyihadagi **Fayl ombori**ni tanlang — har bir nusxa oʻsha yerga ham yuboriladi." },
               ],
@@ -539,6 +539,7 @@ export const guide: GuideContent = {
                 "**Vaqt mintaqasi** — butun instansiya uchun bitta IANA zonasi: paneldagi sanalar, cron va zaxira jadvallari, konteynerlarning `TZ` oʻzgaruvchisi. Yuqoridagi soatdan ham oʻzgartiriladi.",
                 "**Image saqlash** — har bir ilova uchun nechta oxirgi image saqlansin (orqaga qaytish uchun).",
                 "**Registrlar** — Docker Hub, GHCR va xususiy registr loginlari: xususiy image’larni tortish uchun.",
+                "**DNS** — Cloudflare hisobi: server ishlamay qolib, ilovalar zaxira serverga koʻchsa, domenlar ham oʻzi oʻtadi.",
                 "**S3 manzillar** — zaxira nusxalar yuboriladigan tashqi omborlar.",
                 "**Git** — GitHub App: bir bosishda yaratiladi, webhook va ruxsatlar avtomatik. GitLab (gitlab.com yoki oʻz serveringiz) va Bitbucket access token bilan ulanadi; token shifrlangan holda saqlanadi va brauzerga qaytarilmaydi.",
               ],

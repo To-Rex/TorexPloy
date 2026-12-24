@@ -39,6 +39,7 @@ import type {
   PreviewSettingsDto,
   ProjectDto,
   ProxyOverviewDto,
+  DnsAccountDto,
   RegistryDto,
   S3DestinationDto,
   ServerContainerDto,
@@ -102,6 +103,7 @@ export const keys = {
   notifications: ['notifications'] as const,
   s3: ['s3-destinations'] as const,
   registries: ['registries'] as const,
+  dnsAccounts: ['dns-accounts'] as const,
   teamDeployments: ['team-deployments'] as const,
   teamCron: ['team-cron'] as const,
   updates: ['updates'] as const,
@@ -329,6 +331,7 @@ export const useUpdateStatus = (enabled: boolean) =>
     retry: false,
     refetchInterval: (query) => (query.state.data?.state === 'updating' ? 3_000 : 30 * 60_000),
   });
+export const useDnsAccounts = () => useQuery({ queryKey: keys.dnsAccounts, queryFn: () => api.get<DnsAccountDto[]>('/api/dns-accounts') });
 export const useRegistries = (enabled = true) => useQuery({ queryKey: keys.registries, queryFn: () => api.get<RegistryDto[]>('/api/registries'), enabled });
 
 /** Every deployment of the team, newest first, optionally only one status (or `active`). */

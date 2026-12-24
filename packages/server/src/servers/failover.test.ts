@@ -79,6 +79,7 @@ async function panel() {
   ctx.volumeBackups.replace = async (_docker, _app, record) => void actions.push(`files into ${record.dockerVolume}`);
   ctx.notifier.serverMoved = (_server, _target, report) => void reports.push(report);
   ctx.domains.followUp = () => undefined;
+  ctx.domains.check = async () => undefined;
   ctx.deployer.tick = () => undefined;
   ctx.config.failoverAfterMs = 0;
   const die = () => stores.servers.setStatus(dead, 'offline', 'gone');
@@ -111,6 +112,10 @@ test('applications of a dead server start on its standby server, and only of a d
     stores.env.replace({ applicationId: shop }, [{ key: 'DATABASE_URL', value: 'postgres://u:p@db:5432/app' }]);
     stores.domains.create({ applicationId: web, teamId: p.team.id, host: 'web-abc.203-0-113-1.sslip.io', https: false, port: null, isGenerated: true });
     stores.domains.create({ applicationId: web, teamId: p.team.id, host: 'shop.example.uz', https: true, port: null, isGenerated: false });
+    stores.domains.create({ applicationId: web, teamId: p.team.id, host: 'old.example.uz', https: true, port: null, isGenerated: false });
+    stores.dnsAccounts.create(p.team.id, { name: 'Cloudflare', token: 'cloudflare-token', zones: [] });
+    const pointed: string[] = [];
+    ctx.dns.client = () => ({ writableZones: async () => [], point: async (host, from, to) => (pointed.push(`${host} ${from} ${to}`), host === 'shop.example.uz' ? 'moved' : 'elsewhere') });
 
     p.die();
     await ctx.failover.tick();
@@ -144,9 +149,10 @@ test('applications of a dead server start on its standby server, and only of a d
     assert.equal(stores.applications.get(web)!.activeDeploymentId, null);
     assert.equal(stores.applications.get(stopped)!.status, 'stopped');
     assert.ok(stores.deployments.listFinished(web).every((deployment) => deployment.imageRemoved), 'its images are on the dead server');
-    assert.deepEqual(stores.domains.listForApplication(web).map((domain) => domain.host.replace(/web-\w+/, 'web')).sort(), ['shop.example.uz', 'web.203-0-113-2.sslip.io']);
+    assert.deepEqual(stores.domains.listForApplication(web).map((domain) => domain.host.replace(/web-\w+/, 'web')).sort(), ['old.example.uz', 'shop.example.uz', 'web.203-0-113-2.sslip.io']);
+    assert.deepEqual(pointed.sort(), ['old.example.uz 203.0.113.1 203.0.113.2', 'shop.example.uz 203.0.113.1 203.0.113.2'], 'only domains of its own, from the dead server to the new one');
     assert.equal(p.reports.length, 1);
-    assert.deepEqual({ ...p.reports[0]!, moved: [...p.reports[0]!.moved].sort(), stayed: [...p.reports[0]!.stayed].sort() }, { moved: ['stack', 'stopped', 'web'], restored: [], stayed: ['db', 'keeper', 'shop', 'store'], hosts: ['shop.example.uz'] });
+    assert.deepEqual({ ...p.reports[0]!, moved: [...p.reports[0]!.moved].sort(), stayed: [...p.reports[0]!.stayed].sort() }, { moved: ['stack', 'stopped', 'web'], restored: [], stayed: ['db', 'keeper', 'shop', 'store'], switched: ['shop.example.uz'], hosts: ['old.example.uz'] });
     assert.equal(p.actions.length, 0);
     await ctx.failover.tick();
     assert.equal(p.reports.length, 1, 'once per outage');
@@ -223,7 +229,7 @@ test('a server that returns before the end keeps everything, and so does one who
     p.die();
     for (let index = 0; index < 4; index += 1) await ctx.failover.tick();
     assert.deepEqual([db, shop].map(p.where), ['dead', 'dead']);
-    assert.deepEqual(p.reports, [{ moved: [], restored: [], stayed: ['db', 'shop'], hosts: [] }]);
+    assert.deepEqual(p.reports, [{ moved: [], restored: [], stayed: ['db', 'shop'], switched: [], hosts: [] }]);
     assert.equal(stores.applications.get(shop)!.status, 'running');
   } finally {
     await p.close();

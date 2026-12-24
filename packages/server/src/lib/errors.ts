@@ -37,6 +37,8 @@ const STATUS: Record<ErrorCode, number> = {
   domain_taken: 409,
   registry_exists: 409,
   registry_auth_failed: 422,
+  dns_token_rejected: 422,
+  dns_no_zones: 422,
   update_unsupported: 422,
   update_in_progress: 409,
   storage_unavailable: 503,

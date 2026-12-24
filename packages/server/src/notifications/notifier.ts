@@ -162,9 +162,11 @@ export class Notifier {
   }
 
   /** The machine of the panel died, and this one speaks for it from now on. */
-  panelTookOver(old: ServerRecord, here: ServerRecord): void {
+  panelTookOver(old: ServerRecord, here: ServerRecord, switched: ReadonlySet<string>): void {
     const url = `http://${here.publicIp ?? here.name}:3000`;
-    this.dispatch(old.teamId, 'server.offline', null, (texts) => ({ title: fill(texts.panelTookOver, { server: old.name, target: here.name }), lines: [fill(texts.panelTookOverHint, { url, ip: here.publicIp ?? here.name })], detail: null, path: `/servers/${old.id}` }));
+    const ip = here.publicIp ?? here.name;
+    const domain = this.ctx.stores.settings.platform().platformDomain;
+    this.dispatch(old.teamId, 'server.offline', null, (texts) => ({ title: fill(texts.panelTookOver, { server: old.name, target: here.name }), lines: [domain !== null && switched.has(domain) ? fill(texts.dnsSwitched, { ip, hosts: domain }) : fill(texts.panelTookOverHint, { url, ip })], detail: null, path: `/servers/${old.id}` }));
   }
 
   /** What ran on a dead server is on another one now. */
@@ -176,6 +178,7 @@ export class Notifier {
       lines: [
         ...(report.restored.length === 0 ? [] : [fill(texts.movedFromBackup, { names: report.restored.map(({ name, at }) => `${name} (${time.format(new Date(at))})`).join(', ') })]),
         ...(report.stayed.length === 0 ? [] : [fill(texts.movedNot, { names: report.stayed.join(', ') })]),
+        ...(report.switched.length === 0 ? [] : [fill(texts.dnsSwitched, { ip: target.publicIp ?? '', hosts: [...new Set(report.switched)].join(', ') })]),
         ...(report.hosts.length === 0 ? [] : [fill(texts.movedDns, { ip: target.publicIp ?? target.host ?? target.name, hosts: [...new Set(report.hosts)].join(', ') })]),
       ],
       detail: null,

@@ -360,7 +360,7 @@ export const guide: GuideContent = {
             {
               type: "steps",
               items: [
-                { title: "Database → Backups → Create backup", text: "For PostgreSQL, MySQL, MariaDB, MongoDB and Redis. The backup appears with its size and time; it can be **downloaded** or **restored** (Redis: download only)." },
+                { title: "Database → Backups → Create backup", text: "For PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse and MinIO. The backup appears with its size and time; it can be **downloaded** or **restored**." },
                 { title: "Schedule", text: "A cron expression (in the server’s zone) and how many to keep (1–365): older ones are removed by themselves." },
                 { title: "External destination", text: "In [Settings → S3 destinations](/settings/storage) add AWS S3, Cloudflare R2, MinIO… or pick the project’s **File store** — every backup is sent there as well." },
               ],
@@ -539,6 +539,7 @@ export const guide: GuideContent = {
                 "**Time zone** — one IANA zone for the whole instance: dates in the panel, cron and backup schedules, the containers’ `TZ` variable. Also changeable from the clock at the top.",
                 "**Image retention** — how many recent images to keep per app (for rollbacks).",
                 "**Registries** — Docker Hub, GHCR and private registry logins: for pulling private images.",
+                "**DNS** — a Cloudflare account: when a server dies and its applications move to the standby server, their domains follow by themselves.",
                 "**S3 destinations** — external storage that receives backups.",
                 "**Git** — the GitHub App: created in one click, webhook and permissions set up automatically. GitLab (gitlab.com or your own server) and Bitbucket connect with an access token, kept encrypted and never sent back to a browser.",
               ],

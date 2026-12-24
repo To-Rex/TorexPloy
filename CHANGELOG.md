@@ -4,6 +4,17 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.19.0] - 2026-12-24
+
+### Qoʻshildi
+- **MinIO va ClickHouse’dan ham zaxira nusxa olinadi va tiklanadi.** Qoʻlda, jadval boʻyicha, S3’ga, server oʻlganda zaxira serverga koʻchishda ham. Jadval nusxalari haftada bir marta boshqa bazalarniki kabi tiklab tekshiriladi.
+  - MinIO nusxa paytida ishlayveradi: faqat fayllar roʻyxatga olinayotganda bir lahza kutadi. Tiklangan fayllarda ishga tushmasa, eskilari qaytariladi.
+  - ClickHouse nusxasiga jadvallar, view’lar va foydalanuvchilar kiradi. Nusxa buzuq boʻlsa, hozirgi maʼlumot oʻz holicha qoladi. Nusxa olish uchun serverda baza hajmicha boʻsh joy kerak.
+- **Server oʻlsa, domenlar ham yangi serverga oʻzi oʻtadi.** Sozlamalar → DNS boʻlimida Cloudflare hisobingizni ulang. Ilovalar zaxira serverga koʻchganda (panel oʻrnini boshqa mashina egallaganda ham) ularning DNS yozuvlari oʻzgartiriladi. Faqat oʻlgan serverning manziliga qaragan yozuvga tegiladi. Boshqa provayderdagi domenlar avvalgidek bildirishnomada yoziladi.
+
+### Tuzatildi
+- Qoʻllanmada Redis nusxasini tiklab boʻlmaydi deb yozilgan edi, 0.18.0 dan beri u tiklanadi.
+
 ## [0.18.1] - 2026-12-24
 
 ### Tuzatildi
