@@ -67,7 +67,7 @@ const BIN_PACKAGES: Record<string, string> = {
   'babel-node': '@babel/node',
 };
 
-const DEFAULT_NODE = 24;
+export const DEFAULT_NODE = 24;
 /** Majors at or below this have reached end-of-life (Node 20: April 2026). */
 const EOL_NODE = 20;
 

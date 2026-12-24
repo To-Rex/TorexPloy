@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { AppError } from '../lib/errors.ts';
@@ -140,6 +140,38 @@ test('nixpacks: build with the panel commands, labels, named variables and no ca
     assert.ok(call.env.PATH!.startsWith(join(h.dir, 'bin')), 'the app variable cannot change PATH');
     assert.ok(h.output.some((line) => line.includes('nixpacks.toml')), 'the log says Nixpacks reads nixpacks.toml itself');
     assert.ok(h.output.includes('nixpacks build running'), 'CLI output is streamed');
+  } finally {
+    h.close();
+  }
+});
+
+test('nixpacks: a repository that names no Node version gets a supported one in a file; its own choice and PHP are left alone', async () => {
+  const h = harness();
+  const named = join(h.contextDir, '.node-version');
+  /** What Nixpacks finds in `.node-version`, or null. */
+  const version = async (pkg: object, file?: string, env: Record<string, string> = {}): Promise<string | null> => {
+    writeFileSync(join(h.contextDir, 'package.json'), JSON.stringify(pkg));
+    if (file !== undefined) writeFileSync(join(h.contextDir, file), '20');
+    await buildWithNixpacks({ ...h.request, buildEnv: env });
+    const found = existsSync(named) ? readFileSync(named, 'utf8').trim() : null;
+    rmSync(named, { force: true });
+    if (file !== undefined) rmSync(join(h.contextDir, file), { force: true });
+    return found;
+  };
+  try {
+    assert.equal(await version({ name: 'app' }), '24');
+    assert.ok(h.output.some((line) => line.includes('using Node 24')), 'the log says so');
+    assert.equal(await version({ name: 'app' }, undefined, { NIXPACKS_NODE_VERSION: '22' }), '22', 'the variable alone does not choose the archive');
+    assert.equal(await version({ name: 'app' }, '.node-version'), '20');
+    assert.equal(await version({ name: 'app', engines: { node: '20.x' } }), null);
+    for (const file of ['.nvmrc', 'nixpacks.toml', 'composer.json', 'index.php']) assert.equal(await version({ name: 'app' }, file), null, file);
+    symlinkSync(join(h.dir, 'outside'), named);
+    await assert.rejects(version({ name: 'app' }), /EEXIST/);
+    assert.equal(existsSync(join(h.dir, 'outside')), false, 'nothing is written through a link');
+    rmSync(named);
+    rmSync(join(h.contextDir, 'package.json'));
+    await buildWithNixpacks({ ...h.request, buildEnv: {} });
+    assert.equal(existsSync(named), false, 'not a Node repository');
   } finally {
     h.close();
   }

@@ -539,7 +539,7 @@ async function fillVolume(ctx: Context, serverId: string, volume: string, body: 
   await withVolumeHelper(ctx, docker, { source: volume, mode: 'rw', name: 'ploy-import' }, async (helper) => {
     await docker.exec(helper, ['find', HELPER_MOUNT, '-mindepth', '1', '-delete'], { timeoutMs: 3_600_000 });
     // The archive holds "volume/…": unpacked at the root it lands in the mount.
-    await docker.putArchive(helper, '/', Readable.from(body), { keepOwners: true, timeoutMs: 6 * 3_600_000 });
+    await docker.putArchive(helper, '/', Readable.from(body), { timeoutMs: 6 * 3_600_000 });
   });
 }
 

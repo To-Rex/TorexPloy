@@ -384,6 +384,7 @@ export function volumeBackupDto(ctx: Context, backup: VolumeBackupRecord): Volum
     errorMessage: backup.errorMessage,
     remote: backup.remoteDestinationId === null || backup.remoteKey === null ? null : { destinationId: backup.remoteDestinationId, destinationName: destination?.name ?? null, key: backup.remoteKey },
     onServer: file !== null && existsSync(file),
+    checkedAt: backup.checkedAt,
     startedAt: backup.startedAt,
     finishedAt: backup.finishedAt,
   };

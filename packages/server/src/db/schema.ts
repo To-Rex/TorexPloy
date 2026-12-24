@@ -1424,6 +1424,25 @@ ALTER TABLE servers ADD COLUMN build_server_id TEXT REFERENCES servers(id) ON DE
 ALTER TABLE deployments ADD COLUMN explanation TEXT;
 `,
   },
+  {
+    version: 26,
+    name: 'volume-checks-and-moved-images',
+    sql: `
+-- When a volume backup was proven by restoring it, and when the volume's next one is to be.
+ALTER TABLE volume_backups ADD COLUMN checked_at TEXT;
+ALTER TABLE volumes ADD COLUMN backup_check_due TEXT;
+
+-- What a server got from its build server: the parts of an image it still has are not sent again.
+CREATE TABLE moved_images (
+  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  image TEXT NOT NULL,
+  image_id TEXT NOT NULL,
+  layers TEXT NOT NULL,
+  parts TEXT NOT NULL,
+  PRIMARY KEY (server_id, image)
+) WITHOUT ROWID;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

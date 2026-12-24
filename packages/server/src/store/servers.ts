@@ -47,6 +47,17 @@ export interface ServerRecord {
   updatedAt: string;
 }
 
+/** An image a server received from its build server. */
+export interface MovedImage {
+  image: string;
+  /** What Docker calls it on the server: an image built there later under the same name is another one. */
+  imageId: string;
+  /** Digests of its layers, the base first. */
+  layers: string[];
+  /** The large files of the `docker save` archive it came in. */
+  parts: string[];
+}
+
 function mapServer(row: Row): ServerRecord {
   return {
     id: str(row.id),
@@ -194,6 +205,22 @@ export class ServerStore {
       nowIso(),
       id,
     );
+  }
+
+  // --------------------------------------------------- images from a build server
+
+  movedImages(serverId: string): MovedImage[] {
+    return this.db
+      .all('SELECT * FROM moved_images WHERE server_id = ?', serverId)
+      .map((row) => ({ image: str(row.image), imageId: str(row.image_id), layers: json<string[]>(row.layers, []), parts: json<string[]>(row.parts, []) }));
+  }
+
+  rememberMoved(serverId: string, moved: MovedImage): void {
+    this.db.run('INSERT OR REPLACE INTO moved_images (server_id, image, image_id, layers, parts) VALUES (?, ?, ?, ?, ?)', serverId, moved.image, moved.imageId, JSON.stringify(moved.layers), JSON.stringify(moved.parts));
+  }
+
+  forgetMoved(serverId: string, image: string): void {
+    this.db.run('DELETE FROM moved_images WHERE server_id = ? AND image = ?', serverId, image);
   }
 
   /** Replace the server's key pair (a pasted key, or a regenerated panel key). */

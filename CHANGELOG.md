@@ -4,6 +4,22 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.17.0] - 2026-12-24
+
+### Qoʻshildi
+- **Disk (volume) nusxalari ham tiklab tekshiriladi.** Jadval boʻyicha olingan nusxa haftada bir marta vaqtinchalik diskka tiklanadi va asl nusxa bilan baytma-bayt solishtiriladi: fayllar, egalari va huquqlari. Mos kelmasa, bildirishnoma keladi.
+- **Docker Compose loyihalari ham yigʻish serverida yigʻiladi.** Serverga faqat tayyor image’lar oʻtadi.
+
+### Oʻzgardi
+- **Yigʻish serveri image’ning faqat yangi qismini yuboradi.** Asos va bogʻliqliklar serverda bor boʻlsa, qayta koʻchirilmaydi: odatda yuzlab megabayt oʻrniga bir necha megabayt.
+- **Nixpacks endi Node 24 oladi.** Versiya koʻrsatilmagan loyihalar ilgari qoʻllab-quvvatlanmaydigan Node 18 bilan yigʻilar edi. Boshqa versiya kerak boʻlsa, `package.json` faylida `engines.node` ni yozing. PHP loyihalarida (masalan, Laravel) hech narsa oʻzgarmaydi.
+- Ishlatilmaydigan eski `packages/core` papkasi olib tashlandi.
+
+### Tuzatildi
+- **Diskni nusxadan tiklash va loyihani import qilish fayllarning egasini yoʻqotar edi.** Docker 28 va 29’da hamma fayl root’niki boʻlib qolar va root’siz ishlaydigan ilova ularga yoza olmas edi, Docker 27 va undan eskisida esa tiklash umuman ishlamas edi. Ilgari tiklangan disklarda ilova “permission denied” desa, nusxani qayta tiklang.
+- Docker 29 image’ning bir qismi yetishmasa ham “yuklandi” deb javob beradi. Panel endi buni xato deb biladi.
+- Nixpacks’da Node versiyasi koʻrsatilmagan Bun loyihalari va `NIXPACKS_NODE_VERSION=24` yozilgan loyihalar yigʻilmas edi.
+
 ## [0.16.0] - 2026-12-23
 
 ### Qoʻshildi

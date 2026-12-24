@@ -1558,7 +1558,7 @@ export const kaa: Messages = {
     applications: 'Qosımshalar',
     services: 'Servisler',
     buildOn: 'Qollanbalar qay jerde jıynaladı',
-    buildOnHint: 'Hálsiz serverde jıynaw yadtı toltırıp, islep turǵan qollanbalardı ásteletiwi múmkin. Kúshlirek serverdi tańlań: qollanba sol jerde jıynaladı, tayar image usı serverge ótkeriledi. Eki serverdiń processor túri (x86 yamasa ARM) birdey bolıwı kerek. Docker Compose joybarları óz serverinde jıynaladı.',
+    buildOnHint: 'Hálsiz serverde jıynaw yadtı toltırıp, islep turǵan qollanbalardı ásteletiwi múmkin. Kúshlirek serverdi tańlań: qollanba sol jerde jıynaladı, tayar image usı serverge ótkeriledi. Eki serverdiń processor túri (x86 yamasa ARM) birdey bolıwı kerek.',
     buildHere: 'Usı serverdiń ózinde',
     buildOnSaved: 'Jıynaw serveri saqlandı',
     diskUsage: 'Docker disk sarpı',

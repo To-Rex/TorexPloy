@@ -1,10 +1,11 @@
 /**
- * Minimal POSIX ustar writer.
+ * Minimal POSIX ustar writer, and a filter for streams of any tar.
  *
  * Used to hand files to a container through the Engine API's archive endpoint
- * (proxy config, restore dumps). Only regular files are supported, which is
+ * (proxy config, restore dumps). Only regular files are written, which is
  * all the platform ever needs to upload.
  */
+import { Transform } from 'node:stream';
 
 export interface TarEntry {
   /** Path inside the archive, relative, forward slashes. */
@@ -62,6 +63,14 @@ export function createTar(entries: TarEntry[]): Buffer {
   return Buffer.concat(parts);
 }
 
+function parseHeader(header: Buffer): { name: string; size: number; type: string } {
+  const text = (from: number, to: number): string => header.toString('utf8', from, to).replace(/\0.*$/s, '');
+  const prefix = text(345, 500);
+  // Past 8 GB the size is binary, marked by the first bit.
+  const size = header[124]! >= 0x80 ? Number(header.readBigUInt64BE(128)) : parseInt(text(124, 136).trim() || '0', 8);
+  return { name: `${prefix.length > 0 ? `${prefix}/` : ''}${text(0, 100)}`, size, type: header.toString('ascii', 156, 157) };
+}
+
 /** Read the regular files out of a tar buffer (used for archives fetched from containers). */
 export function readTar(buffer: Buffer): { name: string; content: Buffer }[] {
   const files: { name: string; content: Buffer }[] = [];
@@ -69,14 +78,9 @@ export function readTar(buffer: Buffer): { name: string; content: Buffer }[] {
   while (offset + BLOCK <= buffer.length) {
     const header = buffer.subarray(offset, offset + BLOCK);
     if (header.every((byte) => byte === 0)) break;
-    const name = header.toString('utf8', 0, 100).replace(/\0.*$/s, '');
-    const prefix = header.toString('utf8', 345, 500).replace(/\0.*$/s, '');
-    const size = parseInt(header.toString('ascii', 124, 136).replace(/\0.*$/s, '').trim() || '0', 8);
-    const type = header.toString('ascii', 156, 157);
+    const { name, size, type } = parseHeader(header);
     offset += BLOCK;
-    if (type === '0' || type === '\0') {
-      files.push({ name: prefix.length > 0 ? `${prefix}/${name}` : name, content: buffer.subarray(offset, offset + size) });
-    }
+    if (type === '0' || type === '\0') files.push({ name, content: buffer.subarray(offset, offset + size) });
     offset += Math.ceil(size / BLOCK) * BLOCK;
   }
   return files;
@@ -98,4 +102,51 @@ export function tarSingleFile(name: string, size: number, content: AsyncIterable
     const padding = (BLOCK - (size % BLOCK)) % BLOCK;
     yield Buffer.alloc(padding + BLOCK * 2, 0);
   })();
+}
+
+/** A tar stream without the entries `drop` names; whatever the size of an entry, none is held in memory. */
+export function dropFromTar(drop: (name: string, size: number) => boolean): Transform {
+  let header: Buffer = Buffer.alloc(0);
+  /** Bytes of the current entry still to come, its padding included. */
+  let left = 0;
+  let dropping = false;
+  /** An extended header, which belongs to the entry after it and shares its fate. */
+  let extended: Buffer[] | null = null;
+  let extending = false;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      for (let at = 0; at < chunk.length; ) {
+        if (left > 0) {
+          const part = chunk.subarray(at, at + left);
+          at += part.length;
+          left -= part.length;
+          if (extending) extended!.push(part);
+          else if (!dropping) this.push(part);
+          continue;
+        }
+        const part = chunk.subarray(at, at + BLOCK - header.length);
+        at += part.length;
+        header = Buffer.concat([header, part]);
+        if (header.length < BLOCK) break;
+        const entry = parseHeader(header);
+        extending = entry.type === 'x' || entry.type === 'L' || entry.type === 'K';
+        if (extending) (extended ??= []).push(header);
+        else {
+          // A size too large for its field stands in the extended header.
+          const real = /[\0\n]\d+ size=(\d+)\n/.exec(extended === null ? '' : Buffer.concat(extended).toString('latin1'));
+          if (real !== null) entry.size = Number(real[1]);
+          dropping = drop(entry.name, entry.size);
+          if (!dropping) for (const block of [...(extended ?? []), header]) this.push(block);
+          extended = null;
+        }
+        left = Math.ceil(entry.size / BLOCK) * BLOCK;
+        header = Buffer.alloc(0);
+      }
+      callback();
+    },
+    flush(callback) {
+      for (const block of [...(extended ?? []), header]) this.push(block);
+      callback();
+    },
+  });
 }

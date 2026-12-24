@@ -20,16 +20,20 @@
  * (so a restore can itself be undone), empties the volume, unpacks the
  * backup with its owners, and starts the application again. If unpacking
  * fails, that copy is put back.
+ *
+ * Once a week a scheduled copy is proven: unpacked into a volume of its own,
+ * read back and compared, without touching the application.
  */
+import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createGzip } from 'node:zlib';
+import { createGunzip, createGzip } from 'node:zlib';
 import { emit, type Context } from '../context.ts';
 import type { DockerClient } from '../docker/client.ts';
-import { idPart, LABEL_APP, LABEL_MANAGED, LABEL_ROLE } from '../docker/naming.ts';
+import { CHECK_ROLE, idPart, LABEL_APP, LABEL_MANAGED, LABEL_ROLE } from '../docker/naming.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
 import { randomId } from '../lib/ids.ts';
 import { S3Client } from '../lib/s3.ts';
@@ -39,18 +43,22 @@ import type { ApplicationRecord, VolumeBackupRecord, VolumeBackupTrigger, Volume
 const OPERATION_TIMEOUT_MS = 6 * 3_600_000;
 /** Copies a restore takes of what it replaces; older ones go, whatever the volume's retention says. */
 const SAFETY_COPIES_KEPT = 3;
+const DAY_MS = 24 * 3_600_000;
+/** What a restore check leaves free on the server's disk. */
+const CHECK_SPARE_BYTES = 5 * 1024 ** 3;
 /** Where the helper container sees the volume. */
 const MOUNT = '/volume';
 
 /**
  * Run `work` with a throwaway helper container that sees `source` (a named volume, or a host directory) at
  * /volume: the proxy image every server has, no network, removed whatever happens. Exports and imports of
- * projects use it for any volume (an application's, a service's, a compose stack's).
+ * projects use it for any volume (an application's, a service's, a compose stack's). Without a `source` it gets
+ * an empty volume that goes with it.
  */
 export async function withVolumeHelper<T>(
   ctx: Context,
   docker: DockerClient,
-  options: { source: string; mode: 'ro' | 'rw'; name: string; labels?: Record<string, string> },
+  options: { source: string | null; mode: 'ro' | 'rw'; name: string; labels?: Record<string, string> },
   work: (helper: string) => Promise<T>,
 ): Promise<T> {
   const image = ctx.config.proxyImage;
@@ -64,14 +72,24 @@ export async function withVolumeHelper<T>(
     WorkingDir: '/',
     NetworkDisabled: true,
     Labels: { [LABEL_MANAGED]: 'true', [LABEL_ROLE]: 'volume-helper', ...options.labels },
-    HostConfig: { Binds: [`${options.source}:${MOUNT}:${options.mode}`], NetworkMode: 'none', AutoRemove: false },
+    ...(options.source === null ? { Volumes: { [MOUNT]: {} } } : {}),
+    HostConfig: { Binds: options.source === null ? [] : [`${options.source}:${MOUNT}:${options.mode}`], NetworkMode: 'none', AutoRemove: false },
   });
   try {
     await docker.startContainer(id);
     return await work(id);
   } finally {
-    await docker.removeContainer(id, { force: true }).catch((error: unknown) => ctx.logger.warn('Could not remove a volume helper', { container: name, error: errorMessage(error) }));
+    // `volumes` takes only the unnamed one of a helper without a source.
+    await docker.removeContainer(id, { force: true, volumes: true }).catch((error: unknown) => ctx.logger.warn('Could not remove a volume helper', { container: name, error: errorMessage(error) }));
   }
+}
+
+async function digest(...streams: [Readable, ...Transform[]]): Promise<string> {
+  const hash = createHash('sha256');
+  await pipeline([...streams, async (chunks: AsyncIterable<Buffer>) => {
+    for await (const chunk of chunks) hash.update(chunk);
+  }]);
+  return hash.digest('hex');
 }
 
 /** Where a helper container sees the volume. */
@@ -81,6 +99,8 @@ export class VolumeBackups {
   private readonly ctx: Context;
   /** Volumes with a restore under way (a backup is tracked by its row). */
   private readonly restoring = new Set<string>();
+  /** Restore checks, one after another: they are never urgent. */
+  private checks: Promise<void> = Promise.resolve();
 
   constructor(ctx: Context) {
     this.ctx = ctx;
@@ -157,6 +177,7 @@ export class VolumeBackups {
       stores.volumeBackups.finish(record.id, { status: 'succeeded', filePath: fileName, sizeBytes: size, rawBytes });
       await this.upload(app, volume, record.id, path, size, fileName);
       await this.prune(volume);
+      if (record.trigger === 'schedule') this.checks = this.checks.then(() => this.check(volume, record.id));
     } catch (error) {
       await rm(path, { force: true });
       stores.volumeBackups.finish(record.id, { status: 'failed', error: errorMessage(error) });
@@ -253,6 +274,46 @@ export class VolumeBackups {
     return { stream: response, size: Number.isFinite(length) ? length : null };
   }
 
+  /**
+   * Once a week, prove that a scheduled backup restores: unpacked with its owners into a volume that exists only for
+   * this and read back, which gives the same archive to the last byte when every file, owner and permission is there.
+   * Never rejects: a backup that does not restore is marked and reported.
+   */
+  private async check(volume: VolumeRecord, backupId: string): Promise<void> {
+    const { stores, logger, notifier } = this.ctx;
+    const backup = stores.volumeBackups.get(backupId);
+    const app = stores.applications.get(volume.applicationId);
+    if (backup === undefined || backup.rawBytes === null || app === undefined || !stores.volumeBackups.isCheckDue(volume.id)) return;
+    const host = stores.metrics.latestHost(app.serverId);
+    if (host === undefined || host.diskTotal - host.diskUsed < backup.rawBytes + CHECK_SPARE_BYTES) {
+      logger.info('A volume backup was not tried out: the server has too little free disk for it', { volumeId: volume.id });
+      return;
+    }
+    try {
+      const docker = await this.ctx.connections.docker(app.serverId);
+      const saved = await this.open(backup);
+      if (saved === null) return; // deleted meanwhile
+      const expected = await digest(saved.stream, createGunzip());
+      const source = (await this.open(backup))!;
+      let back = '';
+      await withVolumeHelper(this.ctx, docker, { source: null, mode: 'rw', name: `ploy-check-${idPart(volume.id, 10)}`, labels: { [LABEL_ROLE]: CHECK_ROLE } }, async (helper) => {
+        await docker.putArchive(helper, '/', source.stream, { timeoutMs: OPERATION_TIMEOUT_MS });
+        back = await digest(await docker.getArchive(helper, MOUNT, AbortSignal.timeout(OPERATION_TIMEOUT_MS)));
+      });
+      if (back !== expected) throw new Error('the files that came back are not the ones that were saved');
+      stores.volumeBackups.setChecked(backupId);
+      stores.volumeBackups.setCheckDue(volume.id, Date.now() + 7 * DAY_MS);
+      logger.info('A volume backup was restored as a check', { volumeId: volume.id, backupId });
+    } catch (error) {
+      const message = `Restoring this backup as a check failed: ${errorMessage(error)}`;
+      logger.warn(message, { volumeId: volume.id, backupId });
+      stores.volumeBackups.setWarning(backupId, message);
+      stores.volumeBackups.setCheckDue(volume.id, Date.now() + DAY_MS);
+      notifier.volumeBackupFailed(app, volume, message);
+    }
+    this.changed(volume, backupId);
+  }
+
   // ---------------------------------------------------------------- restore
 
   /**
@@ -310,7 +371,7 @@ export class VolumeBackups {
       const left = await docker.exec(helper, ['ls', '-A', MOUNT]);
       if (left.stdout.trim().length > 0) throw new AppError('bad_request', `The volume could not be emptied: ${(emptied.stderr || left.stdout).trim().split('\n').slice(0, 3).join(' ')}`);
       // The archive holds "volume/…": unpacked at the root it lands in the mount.
-      await docker.putArchive(helper, '/', source.stream, { keepOwners: true, timeoutMs: OPERATION_TIMEOUT_MS });
+      await docker.putArchive(helper, '/', source.stream, { timeoutMs: OPERATION_TIMEOUT_MS });
     });
   }
 

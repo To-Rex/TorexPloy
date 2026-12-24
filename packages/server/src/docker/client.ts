@@ -142,6 +142,8 @@ export interface ImageInspect {
     WorkingDir?: string;
     User?: string;
   };
+  /** Digests of its layers, the base first. */
+  RootFS?: { Layers?: string[] | null };
 }
 
 export interface ImageSummary {
@@ -559,8 +561,8 @@ export class DockerClient {
     }
   }
 
-  listImages(label: string): Promise<ImageSummary[]> {
-    return this.call<ImageSummary[]>('GET', '/images/json', { query: { filters: { label: [label] } } });
+  listImages(label?: string): Promise<ImageSummary[]> {
+    return this.call<ImageSummary[]>('GET', '/images/json', { query: label === undefined ? {} : { filters: { label: [label] } } });
   }
 
   /**
@@ -627,6 +629,8 @@ export class DockerClient {
     const parser = response.pipe(new JsonLinesParser());
     for await (const record of parser as AsyncIterable<{ stream?: string; error?: string; errorDetail?: { message?: string } }>) {
       if (record.error !== undefined || record.errorDetail !== undefined) throw new DockerError(500, record.errorDetail?.message ?? record.error ?? 'Image load failed');
+      // An image with a layer missing is "loaded" all the same, and the failure only told in passing.
+      if (/^Error /.test(record.stream ?? '')) throw new DockerError(500, record.stream!.trim());
       const match = /Loaded image(?: ID)?: (\S+)/.exec(record.stream ?? '');
       if (match !== null) loaded.push(match[1]!);
     }
@@ -760,12 +764,12 @@ export class DockerClient {
 
   /** Upload a tar archive and extract it at `path` inside the container. */
   /**
-   * Extract a tar archive (plain or gzip-compressed) into `path` of a container. With `keepOwners` the files keep
-   * the owners recorded in the archive instead of becoming root's, which a restore needs for non-root programs.
+   * Extract a tar archive (plain or gzip-compressed) into `path` of a container. The files get the owners recorded in
+   * the archive. (`copyUIDGID` would do the opposite of what it says: give them all to the container's user.)
    */
-  async putArchive(id: string, path: string, tar: Buffer | Readable, options: { keepOwners?: boolean; timeoutMs?: number } = {}): Promise<void> {
+  async putArchive(id: string, path: string, tar: Buffer | Readable, options: { timeoutMs?: number } = {}): Promise<void> {
     await this.call('PUT', `/containers/${encodeURIComponent(id)}/archive`, {
-      query: { path, ...(options.keepOwners === true ? { copyUIDGID: true } : {}) },
+      query: { path },
       raw: tar,
       contentType: 'application/x-tar',
       timeoutMs: options.timeoutMs ?? 600_000,

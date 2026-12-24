@@ -252,7 +252,7 @@ start buyrugʻi image'ning oʻzida.
 |---|---|---|
 | `torex` | TorexBuilder: stack aniqlanadi, optimallashtirilgan Dockerfile yoziladi; `systemPackages` (apt) image'ga qoʻshiladi | `docker buildx build --secret id=ploy_env,src=…` |
 | `dockerfile` | Repodagi Dockerfile; `buildStage` → `--target` | `docker buildx build --build-arg NOM` (qiymat muhitdan) |
-| `nixpacks` | Railway'ning birinchi yigʻuvchisi: `nixpacks.toml`ni oʻzi oʻqiydi, Dockerfile yozib `docker build` qiladi; panel buyruqlari `--install-cmd/--build-cmd/--start-cmd` | `nixpacks build <ctx> --name <tag> --label … --env NOM [--no-cache]` |
+| `nixpacks` | Railway'ning birinchi yigʻuvchisi: `nixpacks.toml`ni oʻzi oʻqiydi, Dockerfile yozib `docker build` qiladi; panel buyruqlari `--install-cmd/--build-cmd/--start-cmd`; repo Node versiyasini aytmasa, nusxasiga `.node-version` (24) yoziladi: Nixpacks’ning oʻz standarti 18, `NIXPACKS_NODE_VERSION=24` esa uni Node 18 arxividan qidirib topolmaydi; PHP loyihalariga tegilmaydi | `nixpacks build <ctx> --name <tag> --label … --env NOM [--no-cache]` |
 | `railpack` | `railpack prepare` reja va info faylini yozadi, soʻng BuildKit Railpack frontend'i bilan quradi; frontend tegi CLI versiyasiga mos (`ghcr.io/railwayapp/railpack-frontend:v<versiya>`) | `railpack prepare <ctx> --plan-out … --info-out … --env NOM` → `docker buildx build --build-arg BUILDKIT_SYNTAX=<frontend> -f railpack-plan.json --secret id=NOM,env=NOM --build-arg secrets-hash=… --build-arg cache-key=<app>` |
 | `heroku` / `paketo` | Cloud Native Buildpacks (`pack`): builder `heroku/builder:24` yoki `paketobuildpacks/builder-jammy-base`, `buildpackBuilder` almashtiradi; `startCommand` Procfile'ga yoziladi; `pack`da `--label` yoʻq, shuning uchun image `FROM <tag>-cnb` Dockerfile bilan qayta label'lanadi va vaqtinchalik teg olib tashlanadi | `pack build <tag>-cnb --path <ctx> --builder <image> --pull-policy if-not-present --trust-builder --env NOM [--clear-cache]` |
 | `static` | Fayllar Caddy bilan beriladi (TorexBuilder orqali). Kesh Netlify uslubida: har bir fayl har tashrifda qayta tekshiriladi (`Cache-Control: public, max-age=0, must-revalidate`, ETag → 304), shuning uchun yangi deploy darhol koʻrinadi; faqat nomida kontent hashi boʻlgan fayllar (`assets/index-BxzU3Ks9.js`, `static/js/main.3f2a91c0.js`) va freymvork kafolatlagan kataloglar (`/_next/static`, `/_app/immutable`, `/_astro`) bir yilga `immutable` saqlanadi | `docker buildx build` |
@@ -301,10 +301,13 @@ start buyrugʻi image'ning oʻzida.
 
 Yigʻish serveri: server sahifasidagi “Ilovalar qayerda yigʻiladi” (`servers.build_server_id`). Build oʻsha serverning
 Docker’ida bajariladi, tayyor image `docker save` → `docker load` oqimi bilan panel orqali ishlaydigan serverga oʻtadi
-(`Deployer.moveImage`): registr kerak emas, diskka yozilmaydi, yigʻish serverida faqat kesh qoladi. Protsessor turi
+(`deploy/build-server.ts`): registr kerak emas, diskka yozilmaydi, yigʻish serverida faqat kesh qoladi. Protsessor turi
 bir xil boʻlishi shart. Yigʻish serveri ishlamayotgan boʻlsa, deploy aniq xato bilan toʻxtaydi va eski versiya ishlayveradi:
 zaif serverda jimgina yigʻib yuborilmaydi. Umumiy (lokal) server uchun tanlangan jamoa serveriga boshqa jamoaning kodi
-yuborilmaydi. Har safar image toʻliq koʻchadi; Compose loyihalari oʻz serverida yigʻiladi.
+yuborilmaydi. Server ilgari olgan image’lar qatlamlari bilan `moved_images` jadvalida turadi: ulardan qaysilari hali
+serverda ekani tekshiriladi va umumiy qatlamlar oqimdan tushirib qoldiriladi (`lib/tar.ts` `dropFromTar`). Docker biror
+qism yetishmasligini aytsa, image toʻliq yuboriladi. Compose loyihalarida `docker compose build` yigʻish serverida
+ishlaydi, image’lar oʻtkaziladi va `up --no-build` bilan ishga tushiriladi.
 
 ### 5.8 Oʻz-oʻzini yangilash
 
@@ -448,9 +451,14 @@ narsa toʻplanmaydi; oqim gzip'lanib `backups/volumes/<volume>/<vaqt>.tar.gz`ga 
   (`paused_containers`) yoziladi, shuning uchun boshqaruv paneli oʻrtada qayta ishga tushsa, `recover()` ularni davom ettiradi.
 - **Tiklash** (`POST …/backups/:id/restore`, admin): ilova toʻxtatiladi, avval hozirgi fayllarning nusxasi olinadi
   (`trigger = before_restore`; bu nusxa olinmasa, hech narsa oʻzgartirilmaydi), disk boʻshatiladi va arxiv
-  `PUT /containers/{id}/archive?copyUIDGID=true` bilan ochiladi (egalari arxivdagidek qoladi). Ochish xato bersa,
+  `PUT /containers/{id}/archive` bilan ochiladi: egalari arxivdagidek qoladi (`copyUIDGID` berilmaydi, u nomiga
+  qaramay hamma faylni konteyner foydalanuvchisiga oʻtkazadi). Ochish xato bersa,
   oʻsha nusxa qaytarib qoʻyiladi. Ilova ishlab turgan boʻlsa, qayta ishga tushiriladi. Tiklashdan oldingi nusxalar
   saqlash sonidan alohida, eng koʻpi 3 tasi qoladi.
+- **Tiklash tekshiruvi** (`VolumeBackups.check`): jadval boʻyicha olingan nusxa haftada bir marta yordamchi konteynerning
+  nomsiz diskiga ochiladi, qayta oʻqiladi va asl arxiv bilan SHA-256 boʻyicha solishtiriladi (Docker 25, 27, 28 va 29’da
+  bir xil arxiv qaytishi sinab koʻrilgan). Mos kelsa `volume_backups.checked_at` yoziladi, kelmasa nusxa belgilanadi va
+  bildirishnoma ketadi. Serverda nusxa hajmi + 5 GB boʻsh joy boʻlmasa, oʻtkazib yuboriladi.
 - **Rollar.** Koʻrish — viewer; nusxa olish va sozlash — developer; yuklab olish, tiklash, oʻchirish — admin.
   Disk ma'lumotlari bilan oʻchirilsa, serverdagi nusxalari ham oʻchadi; S3'dagilari qoladi.
 

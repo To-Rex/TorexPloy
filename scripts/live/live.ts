@@ -6,12 +6,12 @@
  *   node scripts/live/live.ts            LIVE_SERVERS=3  LIVE_UPLOAD_MB=300
  * It sets up the administrator, so it is for a throwaway machine (CI), never for a panel in use.
  */
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
-import { concatZip, createZip, type ApplicationDto, type BackupDto, type DbRunResultDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceDto } from '../../packages/shared/src/index.ts';
+import { concatZip, createZip, type ApplicationDto, type BackupDto, type DbRunResultDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceDto, type VolumeBackupDto, type VolumeDto } from '../../packages/shared/src/index.ts';
 
 const PANEL = process.env.LIVE_PANEL ?? 'http://127.0.0.1:3000';
 const SERVERS = Number(process.env.LIVE_SERVERS ?? 3);
@@ -65,11 +65,15 @@ async function deployed(app: ApplicationDto, deploymentId: string): Promise<Depl
   return until(`the deployment of ${app.name}`, 420, async () => {
     const deployment = await api<DeploymentDto>('GET', `/api/deployments/${deploymentId}`);
     if (deployment.status === 'failed' || deployment.status === 'cancelled') {
-      console.error(`Deployment of ${app.name} ${deployment.status}: ${deployment.errorMessage}`);
+      console.error(`Deployment of ${app.name} ${deployment.status}: ${deployment.errorMessage}\n${(await logOf(deployment)).split('\n').slice(-60).join('\n')}`);
       process.exit(1);
     }
     return deployment.status === 'succeeded' && deployment;
   });
+}
+
+async function logOf(deployment: DeploymentDto): Promise<string> {
+  return (await fetch(`${PANEL}/api/deployments/${deployment.id}/log.txt`, { headers: { cookie } })).text();
 }
 
 /** An image starts deploying as it is created; an upload waits for its archive (`deploymentId` null). */
@@ -132,6 +136,13 @@ await step('the panel answers and is set up', async () => {
 });
 const local = await step('this machine becomes the first server', () => until('the local server', 180, async () => (await api<ServerDto[]>('GET', '/api/servers')).find((server) => server.status === 'ready' && server.proxy?.running === true)));
 const project = await api<{ id: string }>('POST', '/api/projects', { name: 'Live' });
+// A small language model of our own, fetched while the first steps run.
+const modelStarted = new Promise<void>((resolve) => {
+  execFile('docker', ['run', '-d', '--name', 'live-model', '--network', 'ploy', 'ghcr.io/ggml-org/llama.cpp:server', '-hf', 'Qwen/Qwen2.5-0.5B-Instruct-GGUF:q4_k_m', '--alias', 'live', '-c', '8192', '--host', '0.0.0.0', '--port', '8080'], (error) => {
+    if (error !== null) console.error(`The model did not start: ${error.message}`);
+    resolve();
+  });
+});
 
 const web = await step('an image is deployed and answers through the proxy', async () => {
   const app = await imageApp(project.id, local, 'web');
@@ -144,21 +155,25 @@ await step('a terminal opens over WebSocket, resizes and reports the exit code',
   assert.equal(exit, 7);
 });
 
+/** Upload a Node application that answers `<word> v24…`; `build` is its build script, when it has one. */
+async function uploadNode(app: ApplicationDto, word = 'built', build?: string): Promise<DeploymentDto> {
+  const text = (value: string): Uint8Array => new TextEncoder().encode(value);
+  const archive = concatZip(
+    await createZip([
+      { path: 'package.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', private: true, scripts: { ...(build === undefined ? {} : { build }), start: 'node server.js' } })) },
+      { path: 'package-lock.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'live', version: '1.0.0' } } })) },
+      { path: 'server.js', data: text(`require('http').createServer((_q, r) => r.end('${word} ' + process.version)).listen(process.env.PORT || 3000, '0.0.0.0');`) },
+    ]),
+  );
+  return (await api<{ deployment: DeploymentDto }>('POST', `/api/applications/${app.id}/upload?name=live.zip`, undefined, archive)).deployment;
+}
+
 /** A Node application from an uploaded archive, on `server`. */
 async function nodeApp(name: string, server: ServerDto, buildType = 'torex'): Promise<ApplicationDto> {
   const { application: app } = await create(project.id, { name, serverId: server.id, source: { type: 'upload' }, port: 3000 });
   await api('PATCH', `/api/applications/${app.id}`, { buildType });
   await api('POST', `/api/applications/${app.id}/domains`, { host: `${name}.live.example.com`, https: false });
-  const text = (value: string): Uint8Array => new TextEncoder().encode(value);
-  const archive = concatZip(
-    await createZip([
-      { path: 'package.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', private: true, scripts: { start: 'node server.js' } })) },
-      { path: 'package-lock.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'live', version: '1.0.0' } } })) },
-      { path: 'server.js', data: text(`require('http').createServer((_q, r) => r.end('built ' + process.version)).listen(process.env.PORT || 3000, '0.0.0.0');`) },
-    ]),
-  );
-  const { deployment } = await api<{ deployment: DeploymentDto }>('POST', `/api/applications/${app.id}/upload?name=live.zip`, undefined, archive);
-  await deployed(app, deployment.id);
+  await deployed(app, (await uploadNode(app)).id);
   return app;
 }
 
@@ -172,7 +187,27 @@ await step('the other builders make the same application run: Railpack, Nixpacks
   await Promise.all(builders.map((type) => nodeApp(type, local, type)));
   const versions = [];
   for (const type of builders) versions.push(`${type} ${await until(`the ${type} application`, 30, () => /^built (v\d+)/.exec(visit(`${type}.live.example.com`, null))?.[1])}`);
+  // Left to itself Nixpacks would take Node 18, which gets no security fixes any more.
+  assert.ok(versions.every((entry) => Number(/ v(\d+)/.exec(entry)![1]) >= 24), versions.join(', '));
   return versions.join(', ');
+});
+
+await step('TorexAi explains a failed deployment: a real model, over the formats of OpenAI and of Anthropic', async () => {
+  const provider = (kind: string, path: string) => ({ kind, name: kind, baseUrl: `http://live-model:8080${path}`, apiKey: 'none', models: ['live'] });
+  // The model comes from other people's servers: when they do not hand it over, this is not the panel's failure.
+  const answers = await until('the model', 240, async () => (await modelStarted, docker('exec', CONTROL, 'node', '-e', "fetch('http://live-model:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"), true)).catch(() => false);
+  if (!answers) return 'SKIPPED, the model did not start';
+  const { providers } = await api<{ providers: { id: string }[] }>('PUT', '/api/ai/settings', { enabled: true, explainFailures: true, providers: [provider('custom', '/v1'), provider('anthropic', '')] });
+  const { application: app } = await create(project.id, { name: 'broken', serverId: local.id, source: { type: 'upload' }, port: 3000 });
+  const explained: string[] = [];
+  for (const { id } of providers) {
+    await api('PUT', '/api/ai/settings', { defaultModel: `${id}:live` });
+    const deployment = await uploadNode(app, 'never', `node -e "require('left-pad')"`);
+    explained.push(await until('the explanation', 180, async () => (await api<DeploymentDto>('GET', `/api/deployments/${deployment.id}`)).explanation ?? undefined));
+  }
+  await api('PUT', '/api/ai/settings', { explainFailures: false });
+  docker('rm', '-f', 'live-model');
+  return explained.map((text) => JSON.stringify(text.slice(0, 160))).join(' and ');
 });
 
 await step(`an archive of ${UPLOAD_MB} MB is received`, async () => {
@@ -211,14 +246,40 @@ const database = await step('a PostgreSQL backup brings the rows back', async ()
   return service;
 });
 
-await step('a scheduled backup is restored into a throwaway container as a check', async () => {
+const files = await step('a volume backup brings the files back with their owners and permissions', async () => {
+  const app = await imageApp(project.id, local, 'files');
+  const volume = await api<VolumeDto>('POST', `/api/applications/${app.id}/volumes`, { name: 'data', mountPath: '/data' });
+  await deployed(app, (await api<DeploymentDto>('POST', `/api/applications/${app.id}/deploy`, {})).id);
+  const inside = (command: string): string => docker('exec', docker('ps', '--filter', `label=ploy.app=${app.id}`, '--format', '{{.Names}}').split('\n')[0]!, 'sh', '-c', command);
+  const state = 'cd /data && stat -c "%n %u:%g %a" . in in/note && cat in/note && readlink in/link';
+  inside('cd /data && mkdir in && echo kept > in/note && ln -s note in/link && chown -R 1000:1001 . && chmod 750 in && chmod 640 in/note');
+  const before = inside(state);
+  const path = `/api/applications/${app.id}/volumes/${volume.id}`;
+  const backup = await api<VolumeBackupDto>('POST', `${path}/backups`);
+  await until('the backup', 120, async () => (await api<VolumeBackupDto[]>('GET', `${path}/backups`)).find((entry) => entry.id === backup.id)?.status === 'succeeded');
+  inside('rm -rf /data/in && echo later > /data/later');
+  // Refused while the deployment above still retires the previous container.
+  await until('the restore', 60, async () => (await api('POST', `${path}/backups/${backup.id}/restore`), true));
+  assert.equal(await until('the files', 60, () => inside(state)), before);
+  assert.equal(inside('ls /data'), 'in');
+  return path;
+});
+
+await step('scheduled backups of the database and of the volume are restored as a check', async () => {
   await api('PATCH', `/api/services/${database.id}`, { backupSchedule: '* * * * *' });
+  await api('PATCH', files, { backupSchedule: '* * * * *' });
   const checked = await until('a checked backup', 240, async () => {
     const backups = await api<BackupDto[]>('GET', `/api/services/${database.id}/backups`);
     const failed = backups.find((entry) => entry.errorMessage !== null);
     if (failed !== undefined) console.error(`A backup says: ${failed.errorMessage}`);
     return backups.find((entry) => entry.checkedAt !== null);
   });
+  await until('a checked volume backup', 120, async () => {
+    const backups = await api<VolumeBackupDto[]>('GET', `${files}/backups`);
+    for (const entry of backups) if (entry.errorMessage !== null) throw new Error(entry.errorMessage);
+    return backups.some((entry) => entry.checkedAt !== null);
+  });
+  await api('PATCH', files, { backupSchedule: null });
   await api('PATCH', `/api/services/${database.id}`, { backupSchedule: null });
   assert.equal(docker('ps', '-aq', '--filter', 'label=ploy.role=check'), '', 'the container is gone');
   return `${((Date.parse(checked.checkedAt!) - Date.parse(checked.finishedAt!)) / 1000).toFixed(0)} s after the backup`;
@@ -263,7 +324,25 @@ if (machines.length > 0) await step('a server has its application built on anoth
   assert.equal(images([]).length, 0, 'the image stayed on the build server');
   assert.equal(images(['exec', machine, 'docker']).length, 1);
   assert.equal(docker('exec', machine, 'docker', 'images', '--format', '{{.Repository}}').includes('node'), false, 'it was built on the server that runs it');
+
+  // The next version shares its base with the first: only the difference travels.
+  const next = await uploadNode(app, 'again');
+  await deployed(app, next.id);
+  await until('the new version', 30, () => /^again v\d+/.test(visit('moved.live.example.com', machine)));
+  const log = await logOf(next);
+  assert.match(log, /Moved [\d.]+ [KM]?B .*were there already/, log.slice(-1500));
+  assert.doesNotMatch(log, /Sending the whole image/);
+
+  // A Compose stack that builds an image of its own.
+  const content = "services:\n  page:\n    build:\n      dockerfile_inline: |\n        FROM nginx:1.27-alpine\n        RUN echo composed > /usr/share/nginx/html/index.html\n  cache:\n    image: redis:8-alpine\n";
+  const { application: stack, deploymentId } = await api<{ application: ApplicationDto; deploymentId: string }>('POST', `/api/projects/${project.id}/composes`, { name: 'stack', serverId: server.id, source: { type: 'raw', content } });
+  await deployed(stack, deploymentId);
+  await api('POST', `/api/applications/${stack.id}/domains`, { host: 'stack.live.example.com', https: false, serviceName: 'page', port: 80 });
+  await until('the page of the stack', 60, () => /composed/.test(visit('stack.live.example.com', machine)));
+  assert.equal(docker('images', '-q', '--filter', 'label=com.docker.compose.project'), '', 'an image of the stack stayed on the build server');
+  assert.equal(docker('exec', machine, 'docker', 'images', '-q', '--filter', 'label=com.docker.compose.project').split('\n').length, 1);
   await api('PATCH', `/api/servers/${server.id}`, { buildServerId: null });
+  return /Moved .*/.exec(log)![0];
 });
 
 if (remote.length > 0) await step('a terminal works through the SSH tunnel', async () => void assert.equal((await terminal(remote[0]!, ['echo far-$((20 + 3))\n'], /far-23/)).exit, 7));

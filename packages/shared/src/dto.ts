@@ -771,6 +771,8 @@ export interface VolumeBackupDto {
   errorMessage: string | null;
   remote: { destinationId: string; destinationName: string | null; key: string } | null;
   onServer: boolean;
+  /** When it was restored as a check and came back whole. */
+  checkedAt: string | null;
   startedAt: string;
   finishedAt: string | null;
 }

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HttpBindings } from '@hono/node-server';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -31,10 +31,12 @@ async function harness() {
   const helpers = new Map<string, { volume: string; mode: string; name: string }>();
   /** Application containers by name: running or paused. */
   const apps = new Map<string, { running: boolean; paused: boolean }>();
+  /** What was unpacked into an unnamed volume, to come back as it was. */
+  const unpacked = new Map<string, Buffer>();
   const calls: string[] = [];
   const execs = new Map<string, { container: string; cmd: string[] }>();
   /** Set to make the next archive upload fail half way (the volume is left empty). */
-  const faults = { failUpload: false };
+  const faults = { failUpload: false, loseFile: false };
   let nextId = 0;
 
   const frame = (stream: 1 | 2, text: string): Buffer => {
@@ -69,9 +71,11 @@ async function harness() {
       if (match !== null) return json(200, { Id: 'sha256:caddy', RepoTags: [decodeURIComponent(match[1]!)], Config: { Labels: {} } });
       if (path === '/containers/create' && method === 'POST') {
         const spec = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { HostConfig: { Binds: string[] }; NetworkDisabled?: boolean; Image: string };
-        const [volume, , mode] = spec.HostConfig.Binds[0]!.split(':');
-        assert.equal(spec.NetworkDisabled, true, 'a helper has no network');
         const id = `helper${++nextId}`;
+        // Without a bind it brings an unnamed volume, which Docker removes with it.
+        const [volume, , mode] = spec.HostConfig.Binds[0]?.split(':') ?? [`unnamed-${id}`, '', 'rw'];
+        if (spec.HostConfig.Binds.length === 0) volumes.set(volume!, new Map());
+        assert.equal(spec.NetworkDisabled, true, 'a helper has no network');
         helpers.set(id, { volume: volume!, mode: mode!, name: url.searchParams.get('name')! });
         calls.push(`create ${mode}`);
         return json(201, { Id: id });
@@ -109,11 +113,11 @@ async function harness() {
           assert.equal(url.searchParams.get('path'), '/volume');
           calls.push('archive out');
           res.setHeader('content-type', 'application/x-tar');
-          return res.end(createTar([...files].map(([name, content]) => ({ name: `volume/${name}`, content }))));
+          return res.end(unpacked.get(helper.volume) ?? createTar([...files].map(([name, content]) => ({ name: `volume/${name}`, content }))));
         }
         if (action === 'archive' && method === 'PUT') {
           assert.equal(helper.mode, 'rw', 'files go back through a writable mount');
-          assert.equal(url.searchParams.get('copyUIDGID'), 'true', 'owners are kept');
+          assert.equal(url.searchParams.get('copyUIDGID'), null, 'which would give every file to the helper’s user');
           let body = Buffer.concat(chunks);
           if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
           calls.push('archive in');
@@ -121,7 +125,8 @@ async function harness() {
             faults.failUpload = false;
             return json(500, { message: 'no space left on device' });
           }
-          for (const entry of readTar(body)) files.set(entry.name.replace(/^volume\//, ''), entry.content.toString('utf8'));
+          if (helper.volume.startsWith('unnamed-') && !faults.loseFile) unpacked.set(helper.volume, body);
+          for (const entry of readTar(body).slice(faults.loseFile ? 1 : 0)) files.set(entry.name.replace(/^volume\//, ''), entry.content.toString('utf8'));
           return empty(200);
         }
         if (action === 'exec') {
@@ -148,7 +153,9 @@ async function harness() {
       }
       match = /^\/containers\/([^/]+)$/.exec(path);
       if (match !== null && method === 'DELETE') {
-        helpers.delete(decodeURIComponent(match[1]!));
+        const id = decodeURIComponent(match[1]!);
+        if (url.searchParams.get('v') === 'true') volumes.delete(`unnamed-${id}`);
+        helpers.delete(id);
         calls.push('remove helper');
         return empty();
       }
@@ -328,6 +335,63 @@ test('a volume is copied through a helper container, paused for when asked, kept
     const after = await h.settle(scheduled.id);
     assert.equal(after[0]!.trigger, 'schedule');
     assert.equal(after[0]!.status, 'succeeded');
+  } finally {
+    await h.close();
+  }
+});
+
+test('once a week a scheduled copy is unpacked into a volume of its own and compared; one that comes back short is reported', async () => {
+  const h = await harness();
+  try {
+    const { stores } = h.ctx;
+    const volume = (await h.call<VolumeDto>(h.tokens.developer, 'POST', `/api/applications/${h.application.id}/volumes`, { name: 'content', mountPath: '/data' })).body;
+    const record = stores.volumes.get(volume.id)!;
+    h.volumes.set(record.dockerVolume, new Map([['a.txt', 'one'], ['b.txt', 'two']]));
+    const before = JSON.stringify([...h.volumes.get(record.dockerVolume)!]);
+    const reported: string[] = [];
+    h.ctx.notifier.volumeBackupFailed = (_app, _volume, message) => void reported.push(message);
+    let reading = Date.now();
+    const disk = (free: number) => stores.metrics.insertHost({ serverId: h.application.serverId, t: (reading += 1_000), cpu: 1, memUsed: 1, memTotal: 2, diskUsed: 0, diskTotal: free, load1: 1 });
+    const copy = async (trigger: 'manual' | 'schedule'): Promise<VolumeBackupDto> => {
+      h.calls.length = 0;
+      const { id } = h.ctx.volumeBackups.start(record, trigger);
+      const all = await h.settle(volume.id);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return (await h.settle(volume.id)).find((backup) => backup.id === id) ?? all[0]!;
+    };
+
+    disk(1024 ** 3);
+    assert.equal((await copy('schedule')).checkedAt, null, 'not on a full disk');
+    disk(100 * 1024 ** 3);
+    assert.equal((await copy('manual')).checkedAt, null, 'only scheduled ones');
+
+    const good = await copy('schedule');
+    assert.ok(good.checkedAt !== null && good.errorMessage === null);
+    assert.deepEqual(h.calls, ['create ro', 'start helper', 'archive out', 'remove helper', 'create rw', 'start helper', 'archive in', 'archive out', 'remove helper'], 'the application is left alone');
+    assert.deepEqual([...h.volumes.keys()], [record.dockerVolume], 'nothing stays behind');
+    assert.equal(JSON.stringify([...h.volumes.get(record.dockerVolume)!]), before);
+    assert.equal((await copy('schedule')).checkedAt, null, 'not again this week');
+
+    stores.volumeBackups.setCheckDue(volume.id, Date.now() - 1);
+    h.faults.loseFile = true;
+    const short = await copy('schedule');
+    assert.deepEqual([short.status, short.checkedAt], ['succeeded', null]);
+    assert.match(short.errorMessage ?? '', /as a check failed: the files that came back are not the ones that were saved/);
+    assert.equal(reported.length, 1);
+    assert.equal(stores.volumeBackups.isCheckDue(volume.id), false, 'tried again tomorrow, not with every copy');
+
+    // The archive itself is damaged on the disk: found without restoring anything.
+    stores.volumeBackups.setCheckDue(volume.id, Date.now() - 1);
+    h.faults.loseFile = false;
+    const upload = Reflect.get(h.ctx.volumeBackups, 'upload') as (...args: unknown[]) => Promise<void>;
+    Reflect.set(h.ctx.volumeBackups, 'upload', async (...args: unknown[]) => {
+      const path = args[3] as string;
+      writeFileSync(path, readFileSync(path).subarray(0, -20));
+      return upload.apply(h.ctx.volumeBackups, args);
+    });
+    const damaged = await copy('schedule');
+    assert.deepEqual([damaged.checkedAt, reported.length], [null, 2]);
+    assert.ok(!h.calls.includes('archive in'));
   } finally {
     await h.close();
   }

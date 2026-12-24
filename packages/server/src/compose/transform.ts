@@ -39,6 +39,8 @@ export interface TransformInput {
   labels: Record<string, string>;
   /** Instance time zone, given as `TZ` to every service that does not set one. */
   timezone?: string;
+  /** The images of services with a `build` section are on the server already: never look for them in a registry. */
+  prebuilt?: boolean;
 }
 
 export interface TransformResult {
@@ -188,6 +190,7 @@ export function transformCompose(input: TransformInput): TransformResult {
     service.labels = { ...normalizeLabels(service.labels), ...input.labels };
     if (input.timezone !== undefined) service.environment = withTimeZone(service.environment, input.timezone);
     const restartPolicy = isMap(service.deploy) ? service.deploy.restart_policy : undefined;
+    if (input.prebuilt === true && service.build !== undefined) service.pull_policy = 'never';
     if (service.restart === undefined && restartPolicy === undefined) service.restart = 'unless-stopped';
     if (service.logging === undefined) service.logging = { driver: 'json-file', options: { 'max-size': '20m', 'max-file': '5' } };
 

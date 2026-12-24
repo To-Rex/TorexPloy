@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { parse } from 'yaml';
 import { AppError } from '../lib/errors.ts';
 import { generateToken } from '../lib/crypto.ts';
@@ -342,6 +343,72 @@ test('each run gets its own CLI config with only its own team registry logins, r
 
     assert.equal(new Set(ups.map((call) => call.env.DOCKER_CONFIG)).size, 3, 'no two runs share a config directory');
     for (const call of ups) assert.equal(existsSync(call.env.DOCKER_CONFIG!), false, 'the config with the logins is removed after the run');
+  } finally {
+    await h.close();
+  }
+});
+
+test('with a build server the images are built there and moved, and the stack starts from them without building', async () => {
+  const h = await harness();
+  try {
+    const { stores, connections } = h.ctx;
+    const app = h.create(`
+services:
+  web:
+    build: .
+    pull_policy: always
+  db:
+    image: postgres:17
+    pull_policy: always
+`);
+    const project = composeProject(app);
+    const strong = stores.servers.createSsh({ teamId: app.teamId, name: 'strong', host: '192.0.2.1', port: 22, username: 'root', sealedPrivateKey: 'x', publicKey: 'x', hostKey: 'x' });
+    stores.servers.setStatus(strong.id, 'ready', null);
+    stores.servers.update(app.serverId, { buildServerId: strong.id });
+
+    const real = await connections.docker(app.serverId);
+    const arrived: string[] = [];
+    let failing = false;
+    /** On the build server: what `compose build` left there under this project. */
+    let built: string[] = [];
+    const builder = {
+      dockerHost: 'unix:///strong.sock',
+      listImages: async (label: string) => (assert.equal(label, `com.docker.compose.project=${project}`), built.length > 0 ? [{ Id: 'x', RepoTags: built }, { Id: 'y', RepoTags: ['<none>:<none>'] }] : []),
+      inspectImage: async () => ({ Id: 'sha256:x', RootFS: { Layers: [] } }),
+      saveImage: async () => Readable.from([Buffer.alloc(1024)]),
+      removeImage: async (tag: string) => ((built = built.filter((other) => other !== tag)), true),
+    };
+    real.loadImage = async (tar) => {
+      for await (const _chunk of tar);
+      if (failing) throw new Error('no space left on device');
+      arrived.push(built[0]!);
+      return [];
+    };
+    real.inspectImage = async (tag) => ({ Id: `sha256:${tag}` }) as never;
+    connections.docker = async (id) => (id === strong.id ? (builder as never) : real);
+
+    built = [`${project}-web:latest`];
+    await h.deploy(app.id);
+    assert.deepEqual(h.calls().map((call) => [call.args.slice(7), call.env.DOCKER_HOST!.endsWith('strong.sock')]), [
+      [['build'], true],
+      [['up', '--detach', '--no-build', '--remove-orphans'], false],
+    ]);
+    assert.deepEqual(arrived, [`${project}-web:latest`]);
+    const written = parse(readFileSync(join(h.ctx.compose.appDir(app), 'code', '.torexploy-compose.yml'), 'utf8')) as { services: Record<string, { pull_policy?: string }> };
+    assert.deepEqual([written.services.web!.pull_policy, written.services.db!.pull_policy], ['never', 'always'], 'only the image that was built is not looked for in a registry');
+
+    // Not enough room on the way: nothing is started, and nothing stays on the build server.
+    failing = true;
+    built = [`${project}-web:latest`, `${project}-other:latest`];
+    await assert.rejects(h.deploy(app.id), /no space left/);
+    assert.equal(h.calls().filter((call) => call.args.includes('up')).length, 1);
+    assert.deepEqual(built, []);
+
+    // A stack that builds nothing does not need the build server at all.
+    stores.servers.setStatus(strong.id, 'offline', 'gone');
+    stores.applications.update(app.id, { composeFile: STACK });
+    await h.deploy(app.id);
+    assert.deepEqual(h.calls().at(-1)!.args.slice(7), ['up', '--detach', '--build', '--remove-orphans']);
   } finally {
     await h.close();
   }

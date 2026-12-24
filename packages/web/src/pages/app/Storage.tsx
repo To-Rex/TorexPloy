@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ArchiveRestore, CalendarClock, Cloud, DatabaseBackup, Download, Ellipsis, HardDrive, LoaderCircle, Plus, Trash2 } from 'lucide-react';
+import { ArchiveRestore, CalendarClock, Cloud, DatabaseBackup, Download, Ellipsis, HardDrive, LoaderCircle, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { createVolumeSchema, updateVolumeBackupSchema, type ApplicationDto, type VolumeBackupDto, type VolumeDto } from '@ploy/shared';
 import { useConfirm, Dialog } from '../../components/Dialog.tsx';
 import { Card } from '../../components/Frame.tsx';
@@ -66,6 +66,11 @@ function BackupRow({ app, volume, backup, admin }: { app: ApplicationDto; volume
           )}
           {backup.finishedAt !== null && <span className="tabular">{formatDuration(Date.parse(backup.finishedAt) - Date.parse(backup.startedAt))}</span>}
           {backup.remote !== null && <Badge icon={<Cloud />}>{backup.onServer ? (backup.remote.destinationName ?? 'S3') : `${m.s3.onlyRemote}: ${backup.remote.destinationName ?? 'S3'}`}</Badge>}
+          {backup.checkedAt !== null && (
+            <span title={m.services.backupCheckedHint}>
+              <Badge icon={<ShieldCheck />}>{m.services.backupChecked}</Badge>
+            </span>
+          )}
           {backup.errorMessage !== null && (
             <span className="truncate" style={{ color: backup.status === 'succeeded' ? 'var(--work-ink)' : 'var(--bad-ink)' }} title={backup.errorMessage}>
               {backup.errorMessage}

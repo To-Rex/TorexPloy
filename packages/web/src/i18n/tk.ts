@@ -1558,7 +1558,7 @@ export const tk: Messages = {
     applications: 'Programmalar',
     services: 'Serwisler',
     buildOn: 'Programmalar nirede ýygnalýar',
-    buildOnHint: 'Gowşak serwerde ýygnamak ýady dolduryp, işläp duran programmalary haýalladyp biler. Güýçliräk serweri saýlaň: programma şol ýerde ýygnalýar, taýýar image bu serwere geçirilýär. Iki serweriň prosessor görnüşi (x86 ýa-da ARM) birmeňzeş bolmaly. Docker Compose taslamalary öz serwerinde ýygnalýar.',
+    buildOnHint: 'Gowşak serwerde ýygnamak ýady dolduryp, işläp duran programmalary haýalladyp biler. Güýçliräk serweri saýlaň: programma şol ýerde ýygnalýar, taýýar image bu serwere geçirilýär. Iki serweriň prosessor görnüşi (x86 ýa-da ARM) birmeňzeş bolmaly.',
     buildHere: 'Şu serweriň özünde',
     buildOnSaved: 'Ýygnaýyş serweri ýatda saklandy',
     diskUsage: 'Docker disk sarpy',

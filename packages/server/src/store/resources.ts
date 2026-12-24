@@ -453,6 +453,8 @@ export interface VolumeBackupRecord {
   remoteKey: string | null;
   /** Containers paused for this backup, while they are. */
   pausedContainers: string[];
+  /** When it was restored as a check and came back whole. */
+  checkedAt: string | null;
   startedAt: string;
   finishedAt: string | null;
 }
@@ -471,6 +473,7 @@ function mapVolumeBackup(row: Row): VolumeBackupRecord {
     remoteDestinationId: strOrNull(row.remote_destination_id),
     remoteKey: strOrNull(row.remote_key),
     pausedContainers: row.paused_containers === null || row.paused_containers === undefined ? [] : json<string[]>(row.paused_containers, []),
+    checkedAt: strOrNull(row.checked_at),
     startedAt: str(row.started_at),
     finishedAt: strOrNull(row.finished_at),
   };
@@ -552,6 +555,19 @@ export class VolumeBackupStore {
 
   setRemote(id: string, destinationId: string, key: string): void {
     this.db.run('UPDATE volume_backups SET remote_destination_id = ?, remote_key = ? WHERE id = ?', destinationId, key, id);
+  }
+
+  /** Whether a backup of the volume is to be tried out now. Kept with the volume: its backups come and go. */
+  isCheckDue(volumeId: string): boolean {
+    return this.db.get('SELECT 1 FROM volumes WHERE id = ? AND (backup_check_due IS NULL OR backup_check_due <= ?)', volumeId, nowIso()) !== undefined;
+  }
+
+  setCheckDue(volumeId: string, atMs: number): void {
+    this.db.run('UPDATE volumes SET backup_check_due = ? WHERE id = ?', new Date(atMs).toISOString(), volumeId);
+  }
+
+  setChecked(id: string): void {
+    this.db.run('UPDATE volume_backups SET checked_at = ? WHERE id = ?', nowIso(), id);
   }
 
   setWarning(id: string, message: string): void {

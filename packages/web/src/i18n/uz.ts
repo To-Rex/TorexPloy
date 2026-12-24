@@ -1392,7 +1392,7 @@ export const uz = {
     applications: 'Ilovalar',
     services: 'Servislar',
     buildOn: 'Ilovalar qayerda yigʻiladi',
-    buildOnHint: 'Zaif serverda build xotirani toʻldirib, ishlab turgan ilovalarni sekinlashtirishi mumkin. Kuchliroq serverni tanlang: ilova oʻsha yerda yigʻiladi, tayyor image shu serverga oʻtkaziladi. Ikkala serverning protsessor turi (x86 yoki ARM) bir xil boʻlishi kerak. Docker Compose loyihalari oʻz serverida yigʻiladi.',
+    buildOnHint: 'Zaif serverda build xotirani toʻldirib, ishlab turgan ilovalarni sekinlashtirishi mumkin. Kuchliroq serverni tanlang: ilova oʻsha yerda yigʻiladi, tayyor image shu serverga oʻtkaziladi. Ikkala serverning protsessor turi (x86 yoki ARM) bir xil boʻlishi kerak.',
     buildHere: 'Shu serverning oʻzida',
     buildOnSaved: 'Yigʻish serveri saqlandi',
     diskUsage: 'Docker disk sarfi',

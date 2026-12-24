@@ -9,10 +9,13 @@
  * from the child's environment — Nixpacks then writes them into the image as
  * `ENV`, which is how it works by design and worth knowing for secrets.
  */
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { prepareCliConfig } from '../docker/cli.ts';
 import { AppError } from '../lib/errors.ts';
 import { childEnv, envNames, imageLabels, runBuilder, type ExternalBuildRequest, type ExternalPlan, type ExternalSettings } from './common.ts';
+import { DEFAULT_NODE, type PackageJson } from './torex/node.ts';
+import { existing, readJson } from './torex/shared.ts';
 
 export const NIXPACKS_LABEL = 'Nixpacks';
 
@@ -33,6 +36,23 @@ function commandArgs(settings: ExternalSettings): string[] {
   return args;
 }
 
+/**
+ * Nixpacks itself falls back to Node 18, which gets no security fixes any more: a repository that names no version
+ * gets the one TorexBuilder would take. Named in a file, because Nixpacks 1.41 takes the package from
+ * NIXPACKS_NODE_VERSION but looks for it in the archive of the version the repository names, and Node 18's has no 24.
+ * PHP is left alone: it takes Node from PHP's own archive, which has no 24.
+ * shortcut: `"node": "*"` in package.json outranks the file and still gives 18, until Nixpacks itself moves on.
+ */
+async function nameNodeVersion(contextDir: string, env: Record<string, string>): Promise<string | null> {
+  if ((await existing(contextDir, ['.nvmrc', '.node-version', 'nixpacks.toml', 'nixpacks.json', 'composer.json', 'index.php'])).length > 0) return null;
+  const pkg = await readJson<PackageJson>(join(contextDir, 'package.json'));
+  if (pkg === null || pkg.engines?.node !== undefined) return null;
+  const version = env.NIXPACKS_NODE_VERSION ?? String(DEFAULT_NODE);
+  // `wx` also refuses a dangling link the repository may hold under this name.
+  await writeFile(join(contextDir, '.node-version'), `${version}\n`, { flag: 'wx' });
+  return version;
+}
+
 /** "Nixpacks · node · nodejs_22, npm-9_x" from a plan. */
 export function nixpacksLabel(plan: NixpacksPlan): string {
   const providers = plan.providers?.length ? plan.providers : plan.variables?.NIXPACKS_METADATA?.split(',').map((name) => name.trim()).filter(Boolean) ?? [];
@@ -41,6 +61,7 @@ export function nixpacksLabel(plan: NixpacksPlan): string {
 }
 
 export async function buildWithNixpacks(request: ExternalBuildRequest): Promise<ExternalPlan> {
+  const node = await nameNodeVersion(request.contextDir, request.buildEnv);
   const names = envNames(request.buildEnv);
   const args = ['build', request.contextDir, '--name', request.imageTag, ...commandArgs(request.settings)];
   for (const label of imageLabels(request)) args.push('--label', label);
@@ -48,6 +69,7 @@ export async function buildWithNixpacks(request: ExternalBuildRequest): Promise<
   if (request.noCache) args.push('--no-cache');
 
   request.onOutput('Nixpacks reads nixpacks.toml in the repository; commands set in the panel override it. Build variables become ENV in the image.');
+  if (node !== null) request.onOutput(`The repository names no Node version: using Node ${node}. To choose another, set engines.node in package.json.`);
   // Nixpacks runs the docker CLI itself: the deployment's config gives it the registry logins and the buildx plugin.
   const env = childEnv(request, names);
   await prepareCliConfig(env.DOCKER_CONFIG!, request.registryAuths);
@@ -76,6 +98,7 @@ export interface NixpacksPlanRequest {
 
 /** What `nixpacks build` would do, from `nixpacks plan` (no Docker involved). */
 export async function planWithNixpacks(request: NixpacksPlanRequest): Promise<{ plan: NixpacksPlan; label: string; warnings: string[] }> {
+  await nameNodeVersion(request.contextDir, request.buildEnv);
   const names = envNames(request.buildEnv);
   const args = ['plan', request.contextDir, '--format', 'json', ...commandArgs(request.settings)];
   for (const name of names) args.push('--env', name);

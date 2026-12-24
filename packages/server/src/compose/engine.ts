@@ -8,7 +8,8 @@
  * `docker compose up` does the work (builds, creates, recreates only what
  * changed, removes orphans); the CLI talks to the server's Docker through
  * DOCKER_HOST, so SSH servers work through the same tunnel as everything
- * else. App variables reach the CLI as its environment, which is exactly what
+ * else. When the server has a build server, `docker compose build` runs there
+ * and the images are brought over before `up`. App variables reach the CLI as its environment, which is exactly what
  * `${NAME}` interpolation in a compose file reads — no env file is written.
  *
  * Lifecycle operations afterwards (stop, start, restart, delete) go through
@@ -22,13 +23,14 @@ import { prepareCliConfig } from '../docker/cli.ts';
 import type { ContainerSummary, DockerClient } from '../docker/client.ts';
 import { cliAuths, type CliAuths } from '../docker/registry.ts';
 import { idPart, LABEL_APP, LABEL_MANAGED, LABEL_PROJECT, LABEL_ROLE, LABEL_TEAM, projectNetwork } from '../docker/naming.ts';
+import { builderFor, moveImage } from '../deploy/build-server.ts';
 import { resolveAppEnv } from '../deploy/env.ts';
 import type { LogWriter } from '../deploy/logs.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
 import { runProcess } from '../lib/process.ts';
 import { createTar, type TarEntry } from '../lib/tar.ts';
 import type { ApplicationRecord, DeploymentRecord } from '../store/index.ts';
-import { transformCompose, type ComposeServiceInfo } from './transform.ts';
+import { transformCompose, type ComposeServiceInfo, type TransformInput } from './transform.ts';
 
 export const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
 export const COMPOSE_SERVICE_LABEL = 'com.docker.compose.service';
@@ -171,14 +173,15 @@ export class ComposeEngine {
     const fresh = stores.applications.get(app.id) ?? app;
     const resolved = resolveAppEnv(stores, fresh);
     log.mask(resolved.secrets);
-    const result = transformCompose({
+    const rewrite: TransformInput = {
       source,
       projectNetwork: network,
       aliasPrefix: app.slug,
       labels: { [LABEL_MANAGED]: 'true', [LABEL_ROLE]: 'compose', [LABEL_APP]: app.id, [LABEL_PROJECT]: app.projectId, [LABEL_TEAM]: app.teamId },
       // Services that set no TZ get the app's own, else the instance zone.
       timezone: resolved.env.TZ ?? stores.settings.timezone(),
-    });
+    };
+    const result = transformCompose(rewrite);
     if (result.hostAccess.length > 0 && !fresh.hostAccess) {
       throw new AppError('forbidden', `This compose file reaches the host (${result.hostAccess.join('; ')}). An administrator must allow host access in the app settings.`, {
         params: { reason: 'compose_host_access' },
@@ -187,9 +190,10 @@ export class ComposeEngine {
     log.info(`Services: ${result.services.map((service) => `${service.name} (${service.alias})`).join(', ')}`);
     for (const service of result.services) if (service.publishedPorts.length > 0) log.info(`Note: ${service.name} publishes host port(s) ${service.publishedPorts.join(', ')} directly, bypassing the proxy`);
 
+    const builder = result.services.some((service) => service.build) ? await builderFor(this.ctx, app, log) : null;
     const projectDir = dirname(sourcePath);
     const file = join(projectDir, TRANSFORMED_FILE);
-    await writeFile(file, result.yaml, { mode: 0o600 });
+    await writeFile(file, builder === null ? result.yaml : transformCompose({ ...rewrite, prebuilt: true }).yaml, { mode: 0o600 });
 
     await docker.ensureNetwork(network, { [LABEL_MANAGED]: 'true', [LABEL_PROJECT]: app.projectId });
     if ((await docker.inspectContainer('ploy-proxy')) === null) await proxy.ensureProxy(app.serverId);
@@ -215,13 +219,25 @@ export class ComposeEngine {
 
     // -------------------------------------------------------- build/up
     stores.deployments.setStatus(deployment.id, 'building');
-    if (deployment.options.clearCache === true) {
-      log.stage('build', 'Building images without cache');
-      await this.compose([...common, 'build', '--no-cache', '--pull'], { docker, env, cwd: projectDir, log, signal, timeoutMs, cli });
+    const noCache = deployment.options.clearCache === true;
+    if (builder !== null || noCache) {
+      log.stage('build', noCache ? 'Building images without cache' : 'Building images');
+      const build = (on: DockerClient) => this.compose([...common, 'build', ...(noCache ? ['--no-cache', '--pull'] : [])], { docker: on, env, cwd: projectDir, log, signal, timeoutMs, cli });
+      if (builder === null) await build(docker);
+      else {
+        const built = async () => (await builder.listImages(`${COMPOSE_PROJECT_LABEL}=${project}`)).flatMap((image) => image.RepoTags ?? []).filter((tag) => !tag.startsWith('<none>'));
+        try {
+          await build(builder);
+          for (const image of await built()) await moveImage(this.ctx, { image, from: builder, to: docker, serverId: app.serverId, log, signal });
+        } finally {
+          // What a failed or cancelled run did not get to move.
+          for (const image of await built().catch(() => [])) await builder.removeImage(image).catch(() => false);
+        }
+      }
     }
     log.stage('start', `docker compose up (${project})`);
     stores.deployments.setStatus(deployment.id, 'deploying');
-    await this.compose([...common, 'up', '--detach', '--build', '--remove-orphans'], { docker, env, cwd: projectDir, log, signal, timeoutMs, cli });
+    await this.compose([...common, 'up', '--detach', builder === null ? '--build' : '--no-build', '--remove-orphans'], { docker, env, cwd: projectDir, log, signal, timeoutMs, cli });
 
     // ---------------------------------------------------------- health
     log.stage('health', `Waiting for ${result.services.length} service(s) to settle`);

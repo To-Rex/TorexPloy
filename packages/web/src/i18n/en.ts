@@ -1379,7 +1379,7 @@ export const en: Messages = {
     applications: 'Applications',
     services: 'Services',
     buildOn: 'Where applications are built',
-    buildOnHint: 'On a small server a build can use up the memory and slow down what is running. Choose a stronger one: the application is built there and the finished image is moved to this server. Both need the same type of processor (x86 or ARM). Docker Compose projects are built on their own server.',
+    buildOnHint: 'On a small server a build can use up the memory and slow down what is running. Choose a stronger one: the application is built there and the finished image is moved to this server. Both need the same type of processor (x86 or ARM).',
     buildHere: 'On this server itself',
     buildOnSaved: 'Build server saved',
     diskUsage: 'Docker disk usage',

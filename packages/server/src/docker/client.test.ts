@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { cpuPercent, DockerClient, DockerError, DockerStreamDemuxer, memoryUsage, type StatsSample } from './client.ts';
 
 /** Engine API wire format for multiplexed streams. */
@@ -255,6 +256,22 @@ test('an interactive exec into a stopped container is refused with the daemon me
   const client = new DockerClient(daemon.socket);
   try {
     await assert.rejects(client.execTty('app-1', ['sh'], { cols: 80, rows: 24 }), (error: unknown) => error instanceof DockerError && error.isConflict && /not running/.test(error.message));
+  } finally {
+    client.close();
+    daemon.close();
+  }
+});
+
+test('an image that was loaded with a layer missing is a failure, although Docker calls it loaded', async () => {
+  let answer = '';
+  const daemon = await fakeDaemon((_req, res) => res.end(answer));
+  const client = new DockerClient(daemon.socket);
+  try {
+    answer = '{"stream":"Loaded image: app:1\\n"}\n';
+    assert.deepEqual(await client.loadImage(Readable.from(['tar'])), ['app:1']);
+    // What Docker 29 with the containerd image store answers, word for word.
+    answer += '{"stream":"Error unpacking image app:1: apply layer error for \\"docker.io/library/app:1\\": failed to extract layer sha256:08bc: NotFound: failed to get reader from content store: content digest sha256:08bc: not found\\n"}\n';
+    await assert.rejects(client.loadImage(Readable.from(['tar'])), (error: unknown) => error instanceof DockerError && /failed to extract layer/.test(error.message));
   } finally {
     client.close();
     daemon.close();
