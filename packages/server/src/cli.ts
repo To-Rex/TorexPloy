@@ -7,12 +7,14 @@
  *   disable-2fa <email>      turn off two-factor authentication
  *   make-admin <email>       grant instance administration
  *   backup <file>            write a consistent copy of the database (safe while running)
+ *   take-over                on a standby panel: replace the main one now instead of waiting until it is found dead
  *   panel-backup             make the panel's own encrypted backup now, as it is made every night
  *   restore <file> <key>     put such a backup in place at the next start; <key> is the old panel's secret.key file, or its text
  *   info                     show version, data directory and counts
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { openDatabase } from './db/database.ts';
 import { stageRestore, writePanelBackup } from './jobs/panel-backup.ts';
 import { loadConfig } from './lib/config.ts';
@@ -63,6 +65,13 @@ async function main(): Promise<void> {
       console.log(`Database copied to ${argument}. Also keep ${config.dataDir}/secret.key: without it, stored secrets cannot be decrypted.`);
       break;
     }
+    case 'take-over': {
+      const dir = join(config.dataDir, 'standby');
+      if (!existsSync(join(dir, 'panel.backup'))) throw new Error('This is not a standby panel, or it has not received a copy yet');
+      writeFileSync(join(dir, 'now'), '');
+      console.log('This panel takes over within a minute. The machine of the old one must be off, or stop being a panel when it sees this one.');
+      break;
+    }
     case 'panel-backup':
       console.log(await writePanelBackup(config));
       break;
@@ -91,7 +100,7 @@ async function main(): Promise<void> {
       );
       break;
     default:
-      console.log('Usage: cli.ts <reset-password|disable-2fa|make-admin> <email> | backup <file> | panel-backup | restore <file> <key> | info');
+      console.log('Usage: cli.ts <reset-password|disable-2fa|make-admin> <email> | backup <file> | panel-backup | restore <file> <key> | take-over | info');
       process.exitCode = command === undefined ? 0 : 1;
   }
   db.close();

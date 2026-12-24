@@ -15,6 +15,7 @@ import type { Context } from '../context.ts';
 import { publicBaseUrl } from '../github/app.ts';
 import { errorMessage } from '../lib/errors.ts';
 import type { ApplicationRecord, NotificationChannelRecord, ServerRecord, ServiceRecord, VolumeRecord } from '../store/index.ts';
+import type { MoveReport } from '../servers/failover.ts';
 import type { ResourceAlert } from '../metrics/alerts.ts';
 import { fill, MESSAGES, type MessageTexts } from './messages.ts';
 
@@ -158,6 +159,28 @@ export class Notifier {
   serverRecovered(server: ServerRecord): void {
     this.recent.delete(`offline:${server.id}`);
     this.dispatch(server.teamId, 'server.offline', null, (texts) => ({ title: fill(texts.serverRecovered, { server: server.name }), lines: [], detail: null, path: `/servers/${server.id}` }));
+  }
+
+  /** The machine of the panel died, and this one speaks for it from now on. */
+  panelTookOver(old: ServerRecord, here: ServerRecord): void {
+    const url = `http://${here.publicIp ?? here.name}:3000`;
+    this.dispatch(old.teamId, 'server.offline', null, (texts) => ({ title: fill(texts.panelTookOver, { server: old.name, target: here.name }), lines: [fill(texts.panelTookOverHint, { url, ip: here.publicIp ?? here.name })], detail: null, path: `/servers/${old.id}` }));
+  }
+
+  /** What ran on a dead server is on another one now. */
+  serverMoved(server: ServerRecord, target: ServerRecord, report: MoveReport): void {
+    // Swedish writes a date the way a log does: 2026-12-24 05:30.
+    const time = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: this.ctx.stores.settings.timezone() });
+    this.dispatch(server.teamId, 'server.offline', null, (texts) => ({
+      title: report.moved.length === 0 ? fill(texts.serverNotMoved, { server: server.name }) : fill(texts.serverMoved, { server: server.name, target: target.name, names: report.moved.join(', ') }),
+      lines: [
+        ...(report.restored.length === 0 ? [] : [fill(texts.movedFromBackup, { names: report.restored.map(({ name, at }) => `${name} (${time.format(new Date(at))})`).join(', ') })]),
+        ...(report.stayed.length === 0 ? [] : [fill(texts.movedNot, { names: report.stayed.join(', ') })]),
+        ...(report.hosts.length === 0 ? [] : [fill(texts.movedDns, { ip: target.publicIp ?? target.host ?? target.name, hosts: [...new Set(report.hosts)].join(', ') })]),
+      ],
+      detail: null,
+      path: `/servers/${target.id}`,
+    }));
   }
 
   /** A server is running out of something; {@link ResourceAlerts} decides when that is worth a message. */

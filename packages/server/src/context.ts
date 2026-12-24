@@ -28,6 +28,8 @@ import type { Notifier } from './notifications/notifier.ts';
 import type { PreviewManager } from './previews/manager.ts';
 import type { ProxyManager } from './proxy/manager.ts';
 import type { EventBus } from './realtime/bus.ts';
+import type { Failover } from './servers/failover.ts';
+import type { PanelStandby } from './servers/standby.ts';
 import type { ConnectionManager } from './servers/connections.ts';
 import type { ServerManager } from './servers/manager.ts';
 import type { ServiceManager } from './services/manager.ts';
@@ -46,6 +48,8 @@ export interface Context {
   connections: ConnectionManager;
   proxy: ProxyManager;
   servers: ServerManager;
+  failover: Failover;
+  panelStandby: PanelStandby;
   deployer: Deployer;
   compose: ComposeEngine;
   reconciler: Reconciler;

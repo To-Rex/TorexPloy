@@ -425,6 +425,11 @@ export class VolumeStore {
     return this.get(id)!;
   }
 
+  /** Its files are in another Docker volume now. */
+  setDockerVolume(id: string, dockerVolume: string): void {
+    this.db.run('UPDATE volumes SET docker_volume = ? WHERE id = ?', dockerVolume, id);
+  }
+
   delete(id: string): void {
     this.db.run('DELETE FROM volumes WHERE id = ?', id);
   }
@@ -753,6 +758,11 @@ export class ServiceStore {
       nowIso(),
       id,
     );
+  }
+
+  /** The service belongs to another server now, with its data in this volume. */
+  moveTo(id: string, serverId: string, volumeName: string, publicPort: number | null): void {
+    this.db.run("UPDATE services SET server_id = ?, volume_name = ?, public_port = ?, updated_at = ? WHERE id = ?", serverId, volumeName, publicPort, nowIso(), id);
   }
 
   delete(id: string): void {

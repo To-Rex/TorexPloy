@@ -1,9 +1,13 @@
 /** The panel's own backup: made while it runs, unreadable without its key, and enough to bring it back on another machine. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { uploadPath } from '../deploy/uploads.ts';
+import { generateToken } from '../lib/crypto.ts';
 import { createContext } from '../main.ts';
 import { applyRestore, stageRestore } from './panel-backup.ts';
 
@@ -85,4 +89,85 @@ test('it is made every night, seven are kept, and a copy that fails is reported 
   assert.match(ctx.panelBackup.state().error ?? '', /Off-site/);
   assert.equal(readdirSync(folder).length, 7);
   stores.db.close();
+});
+
+/** As much of S3 as a panel needs for its own backup. */
+async function bucket() {
+  const objects = new Map<string, Buffer>();
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, 'http://s3');
+    const key = decodeURIComponent(url.pathname.replace(/^\/b\/?/, ''));
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      if (req.method === 'PUT') objects.set(key, Buffer.concat(chunks));
+      if (req.method === 'DELETE') objects.delete(key);
+      if (req.method === 'GET' && key !== '') return void res.end(objects.get(key));
+      const all = [...objects.keys()].filter((name) => name.startsWith(url.searchParams.get('prefix') ?? '')).sort();
+      // Two at a time, so that a reader who takes the first page for everything is found out.
+      const from = Number(url.searchParams.get('continuation-token') ?? 0);
+      const more = from + 2 < all.length;
+      res.end(`<ListBucketResult><IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${from + 2}</NextContinuationToken>` : ''}${all.slice(from, from + 2).map((name) => `<Contents><Key>${name}</Key><Size>${objects.get(name)!.length}</Size></Contents>`).join('')}</ListBucketResult>`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { objects, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
+}
+
+test('uploaded code and the newest backups travel to S3 once and are back on the next machine', async () => {
+  const s3 = await bucket();
+  const a = await panel(mkdtempSync(join(tmpdir(), 'ploy-panel-d-')));
+  const { stores, config } = a;
+  const team = stores.teams.create('Acme');
+  stores.users.create({ email: 'admin@example.com', name: 'Admin', passwordHash: null, isInstanceAdmin: true });
+  const project = stores.projects.create(team.id, 'Bakery', null);
+  const server = stores.servers.ensureLocal('main');
+  const write = (path: string, text: string): void => (mkdirSync(dirname(path), { recursive: true }), writeFileSync(path, text));
+  const app = stores.applications.create({ projectId: project.id, teamId: team.id, serverId: server.id, name: 'web', slug: 'web', kind: 'web', sourceType: 'upload', githubInstallationId: null, repository: null, gitUrl: null, branch: null, image: null, sealedHookToken: a.secrets.seal(generateToken(), 'hook') });
+  const upload = (id: string): void => {
+    stores.applications.setUpload(app.id, { id, name: 'web.zip', size: 4, files: 1, uploadedAt: new Date().toISOString() } as never);
+    write(uploadPath(config.dataDir, app.id, id), `zip ${id}`);
+  };
+  upload('upl_1');
+  const service = stores.services.create({ id: 'svc_paneltest0001', projectId: project.id, teamId: team.id, serverId: server.id, name: 'db', slug: 'db', type: 'postgres', version: '17', credentials: { username: 'u', password: 'p', database: 'app' }, containerName: 'ploy-db', volumeName: 'ploy-db-data', internalPort: 5432, memoryLimitMb: null });
+  const volume = stores.volumes.create(app.id, 'files', '/files', 'ploy-vol');
+  const backUp = (name: string): void => {
+    const dump = stores.backups.create(service.id, 'schedule');
+    stores.db.run('UPDATE backups SET started_at = ? WHERE id = ?', name, dump.id);
+    stores.backups.finish(dump.id, { status: 'succeeded', filePath: `${name}.dump`, sizeBytes: 1 });
+    write(join(a.services.backupDir(service.id), `${name}.dump`), `dump ${name}`);
+  };
+  backUp('2026-01-01');
+  const files = stores.volumeBackups.create(volume, 'schedule');
+  stores.volumeBackups.finish(files.id, { status: 'succeeded', filePath: 'files.tar.gz', sizeBytes: 1, rawBytes: 1 });
+  write(join(a.volumeBackups.dir(volume.id), 'files.tar.gz'), 'the files');
+  const destination = stores.s3.create(team.id, { name: 'Off-site', endpoint: s3.endpoint, region: 'us-east-1', bucket: 'b', pathPrefix: 'here', accessKeyId: 'k', secretAccessKey: 's', forcePathStyle: true });
+  stores.settings.updatePlatform({ panelBackupDestinationId: destination.id });
+
+  const names = (): string[] => [...s3.objects.keys()].filter((key) => key.includes('/files/')).map((key) => key.replace(/^.*\/files\//, '').replace(/^.*\//, '')).sort();
+  await a.panelBackup.run();
+  assert.deepEqual(names(), ['2026-01-01.dump', 'files.tar.gz', 'upl_1.zip']);
+  assert.ok([...s3.objects.values()].every((body) => !body.includes('zip upl_1') && !body.includes('the files')), 'nothing can be read in the bucket');
+  const kept = [...s3.objects].find(([key]) => key.endsWith('files.tar.gz'))![1];
+  upload('upl_2');
+  backUp('2026-01-02');
+  const last = await a.panelBackup.run();
+  assert.deepEqual(names(), ['2026-01-02.dump', 'files.tar.gz', 'upl_2.zip'], 'what is not needed any more is gone');
+  assert.equal([...s3.objects].find(([key]) => key.endsWith('files.tar.gz'))![1], kept, 'and what was there is not sent again');
+  assert.equal(a.panelBackup.state().error, null);
+
+  const next = mkdtempSync(join(tmpdir(), 'ploy-panel-e-'));
+  const b = await panel(next);
+  b.stores.db.close();
+  await stageRestore(last, config.secretKey, b.config.dataDir);
+  applyRestore(b.config.dataDir, b.config.databasePath);
+  const c = await panel(next);
+  await c.panelBackup.tick();
+  assert.equal(readFileSync(uploadPath(c.config.dataDir, app.id, 'upl_2'), 'utf8'), 'zip upl_2');
+  assert.equal(readFileSync(join(c.services.backupDir(service.id), '2026-01-02.dump'), 'utf8'), 'dump 2026-01-02');
+  assert.equal(readFileSync(join(c.volumeBackups.dir(volume.id), 'files.tar.gz'), 'utf8'), 'the files');
+  assert.ok(!existsSync(join(c.config.dataDir, 'fetch-files')), 'once');
+  c.stores.db.close();
+  stores.db.close();
+  s3.close();
 });

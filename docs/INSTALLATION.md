@@ -67,7 +67,25 @@ Nusxani hozir olish:
 docker exec ploy-control node packages/server/src/cli.ts panel-backup
 ```
 
-Nusxada serverlar, loyihalar, domenlar, oʻzgaruvchilar, jadvallar va foydalanuvchilar bor. Metrikalar, loglar, yuklangan arxivlar, ilovalarning disklari va maʼlumotlar bazalari unda yoʻq: disk va bazalarning oʻz zaxirasi bor, ularni ham S3 ga yoʻnaltiring.
+Nusxada serverlar, loyihalar, domenlar, oʻzgaruvchilar, jadvallar va foydalanuvchilar bor. Metrikalar va loglar unda yoʻq. S3 manzili tanlangan boʻlsa, yonidagi `files/` papkasiga yuklangan kod arxivlari va oʻz S3 manzili boʻlmagan baza hamda disklarning oxirgi nusxasi ham boradi (shifrlangan holda); tiklangan panel ularni oʻzi olib keladi. Zaxira jadvali yoqilmagan baza va disklar hech qayerga nusxalanmaydi: jadvalni yoqing.
+
+### Zaxira server: qoʻl tegizmasdan davom etish
+
+Ikkinchi server boʻlsa, ikkita sozlama kifoya:
+
+- **Oddiy server uchun:** Serverlar → server → “Server ishlamay qolsa” boʻlimida zaxira serverni tanlang. Baza va diskli ilovalar ham koʻchsin desangiz, “Bazalar va disklar ham koʻchsin”ni yoqing va ularga zaxira jadvali qoʻying: maʼlumot oxirgi nusxadan tiklanadi.
+- **Panel turgan server uchun:** xuddi shu boʻlim. Tanlangan serverda panelning ikkinchi nusxasi tayyor turadi (u yerda 3000-port boʻsh boʻlsin). Asosiy mashina oʻlsa, taxminan 8 daqiqada oʻrnini egallaydi, ilovalari yana 2–5 daqiqada koʻchadi: `http://<zaxira server IP>:3000`, email va parol oʻsha.
+
+Bilib qoʻying:
+
+- Oʻz domenlaringizning DNS yozuvini yangi IP’ga oʻzingiz oʻzgartirasiz, qaysilarini ekani bildirishnomada yoziladi. DNS TTL’ni oldindan 5 daqiqaga tushirib qoʻying.
+- Zaxira nusxasi yoʻq baza yoki disk, uni ishlatadigan ilova va oʻz diski bor Compose loyihasi joyida qoladi. Redis va RabbitMQ boʻsh holda koʻchishi mumkin.
+- Server rejali oʻchirilsa ham (5 daqiqadan uzoq) shu ish boʻladi. Oldin zaxira serverni “Hech narsa koʻchirilmasin”ga qaytaring.
+- Eski server qaytsa, koʻchib ketgan ilovalarning konteynerlari undan olib tashlanadi, disklari qoladi. Orqaga oʻzi koʻchmaydi.
+- Eski panel mashinasi qaytsa, undagi panel oʻzini toʻxtatadi va yangi panelga SSH orqali kirishga ruxsat beradi. Keyin ikki yoʻl bor:
+  - **Eski mashina endi zaxira boʻlsin** (tavsiya): eski mashinada `docker rm -f ploy-control && rm /var/lib/torexploy/retired.json`, soʻng yangi panelda asosiy server sahifasida zaxira qilib eski mashinani tanlang.
+  - **Panel eski mashinaga qaytsin:** almashishdan keyingi oʻzgarishlar yoʻqoladi. Avval yangi panel mashinasida `docker rm -f ploy-control`, soʻng eski mashinada `rm /var/lib/torexploy/retired.json /var/lib/torexploy/installation && docker restart ploy-control`.
+- Kutmasdan almashtirish uchun zaxira serverda: `docker exec ploy-control node packages/server/src/cli.ts take-over`.
 
 ### Server yoʻqolsa: panelni yangi serverda tiklash
 

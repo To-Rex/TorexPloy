@@ -256,6 +256,10 @@ export const updateServerSchema = z.object({
   auth: serverAuthSchema.optional(),
   /** The server that builds images for this one; null builds them here. */
   buildServerId: z.string().min(1).max(64).nullable().optional(),
+  /** The server that takes over when this one dies; null leaves everything where it is. */
+  standbyServerId: z.string().min(1).max(64).nullable().optional(),
+  /** Databases and volumes go along too, from their last backup. */
+  standbyData: z.boolean().optional(),
 });
 export type UpdateServerInput = z.infer<typeof updateServerSchema>;
 

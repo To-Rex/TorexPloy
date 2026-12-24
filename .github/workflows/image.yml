@@ -3,13 +3,17 @@
 # Every push to main publishes ghcr.io/<owner>/torexploy:main, :sha-<short> and :<version> (from package.json, which
 # every push raises), so an install can pin a version. A v* tag pushed by hand builds :<version> as well.
 # The commit and build time are stamped in (PLOY_COMMIT, PLOY_BUILT_AT), which is how a running panel knows
-# which commit it is on. The package must be public, or the server logged in to GHCR, for pulls to work.
+# which commit it is on. Every Monday the newest one is built again, for the fixes its base and packages got since.
+# The package must be public, or the server logged in to GHCR, for pulls to work.
 name: image
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,17 +58,21 @@ jobs:
 
       - name: Build time
         id: now
-        run: echo "at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             PLOY_COMMIT=${{ github.sha }}
             PLOY_BUILT_AT=${{ steps.now.outputs.at }}
+            PLOY_PACKAGES_AS_OF=${{ steps.now.outputs.day }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

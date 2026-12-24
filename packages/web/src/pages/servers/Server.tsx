@@ -8,7 +8,7 @@ import { Card } from '../../components/Frame.tsx';
 import { usePageMeta } from '../../components/PageMeta.tsx';
 import { Status } from '../../components/Status.tsx';
 import { RelativeTime } from '../../components/Time.tsx';
-import { Badge, Button, Callout, Field, Input, Select, Skeleton } from '../../components/ui.tsx';
+import { Badge, Button, Callout, Field, Input, Select, Skeleton, Switch } from '../../components/ui.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { api, ApiError } from '../../lib/api.ts';
 import { errorText, fieldErrors } from '../../lib/errors.ts';
@@ -56,6 +56,7 @@ export function ServerPage() {
   const update = useAction((input: UpdateServerInput) => api.patch(`/api/servers/${serverId}`, input), { invalidate, inlineErrors: true, onSuccess: () => setEditing(false) });
   const servers = useServers();
   const buildOn = useAction((buildServerId: string | null) => api.patch(`/api/servers/${serverId}`, { buildServerId } satisfies UpdateServerInput), { invalidate, success: m.servers.buildOnSaved });
+  const standby = useAction((input: Pick<UpdateServerInput, 'standbyServerId' | 'standbyData'>) => api.patch(`/api/servers/${serverId}`, input), { invalidate, success: m.servers.standbySaved });
   const remove = useAction(() => api.delete(`/api/servers/${serverId}`), { success: m.servers.deleted, invalidate: [keys.servers], onSuccess: () => void navigate('/servers') });
 
   if (server.isError) return <NotFound />;
@@ -70,6 +71,8 @@ export function ServerPage() {
   const canSeeContainers = data.status === 'ready' && canManage;
   // Only servers whose images would start here: the same type of processor, or one not known yet.
   const builders = (servers.data ?? []).filter((item) => item.id !== serverId && (item.id === data.buildServerId || item.docker === null || data.docker === null || item.docker.arch === data.docker.arch));
+
+  const others = (servers.data ?? []).filter((item) => item.id !== serverId);
 
   return (
     <div className="page">
@@ -204,6 +207,28 @@ export function ServerPage() {
                     </option>
                   ))}
                 </Select>
+              </Card>
+            )}
+
+            {canManage && others.length > 0 && (
+              <Card title={m.servers.standby} description={data.kind === 'local' ? `${m.servers.standbyHint} ${m.servers.standbyPanelHint}` : m.servers.standbyHint}>
+                <div className="stack">
+                  <Select aria-label={m.servers.standby} value={data.standbyServerId ?? ''} disabled={standby.isPending} onChange={(event) => standby.mutate({ standbyServerId: event.target.value === '' ? null : event.target.value })}>
+                    <option value="">{m.servers.standbyNone}</option>
+                    {others.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </Select>
+                  {data.standbyServerId !== null && <Switch checked={data.standbyData} disabled={standby.isPending} onChange={(standbyData) => standby.mutate({ standbyData })} label={m.servers.standbyData} hint={m.servers.standbyDataHint} />}
+                  {data.panelStandby !== null && (
+                    <>
+                      <p className="field__hint">{data.panelStandby.at === null ? m.servers.standbyPanelNever : <>{m.servers.standbyPanelLast} <RelativeTime value={data.panelStandby.at} /></>}</p>
+                      {data.panelStandby.error !== null && <Callout tone="bad">{data.panelStandby.error}</Callout>}
+                    </>
+                  )}
+                </div>
               </Card>
             )}
 

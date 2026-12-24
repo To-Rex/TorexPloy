@@ -817,7 +817,49 @@ yuboriladi, qolgani `secret.key` bilan shifrlangan `.torexploy` arxiviga (5.16) 
 manzilida 30 ta. S3 dagi papka nomi kalitning qisqa hash’i, shuning uchun bitta bucket’dan bir necha panel foydalana
 oladi. `cli.ts restore` faylni yonidagi `restore/` papkasiga ochadi va tekshiradi, almashtirish esa keyingi ishga
 tushishda, baza ochilmasdan oldin bajariladi (`applyRestore`): baza eng oxirida koʻchadi, yarmida uzilgan tiklash
-keyingi safar davom etadi. Oldingi baza va kalit `before-restore-…` papkasida saqlanadi.
+keyingi safar davom etadi. Oldingi baza va kalit `before-restore-…` papkasida saqlanadi. S3 da bazaning yonida
+`files/` papkasi turadi: joriy kod arxivlari va S3 ga oʻzi nusxalanmaydigan har bir servis va diskning oxirgi nusxasi.
+Fayl nomlari takrorlanmaydi, shuning uchun har biri bir marta yuboriladi, keraksizi oʻchiriladi. Tiklangan panel
+`fetch-files` belgisini koʻrib, yetishmaganlarini olib keladi.
+
+Redis faqat ishga tushayotganda nusxani oʻqiydi. Shuning uchun tiklash (`services/catalog.ts`) nusxani
+`redis-check-rdb` bilan tekshiradi, undan yangi `appendonlydir` yasaydi, AOF oʻchirilgan paytda eskisi bilan
+almashtiradi va konteynerni qayta ishga tushiradi (`BackupSpec.restart`).
+
+### 7.2.1 Oʻlgan serverdan koʻchish
+
+`servers/failover.ts`, har 30 soniyada, faqat zaxira serveri (`servers.standby_server_id`) tanlangan serverlar uchun.
+Server oʻlgan deyilishi uchun `PLOY_FAILOVER_MINUTES` davomida uzluksiz uchta shart bajariladi: panel unga ulana
+olmaydi; SSH porti salomlashmaydi (muzlab qolgan mashina ulanishni qabul qilib, jim turishi mumkin); zaxira serverdan
+qaralganda ham 80-port javob bermaydi. Bittasi yetarli emas: bu yoʻldagi uzilish boʻlishi mumkin.
+
+- **Reja** (`planMoves`): bir-birini ishlatadigan ilova va servislar (link yoki `slug:port` yozilgan oʻzgaruvchi) bitta
+  guruh. Guruhdagi bitta narsa koʻcha olmasa, guruh joyida qoladi: aks holda server qaytganda ilova bir joyda, bazasi
+  boshqa joyda boʻlardi. Reja `moves` jadvalida (migratsiya 27).
+- **Bajarish:** servislar va disklar zaxira serverda **yangi** volume’larda tayyorlanadi, asl yozuvlarga tegilmaydi.
+  Hammasi tayyor boʻlsa, bitta tranzaksiya `server_id` ni almashtiradi va deploy navbatga qoʻyiladi. Panel yarmida
+  toʻxtasa, guruh boshidan boshlanadi. Uchinchi urinish oxirgisidan oldingi nusxani oladi. Server bungacha qaytsa,
+  koʻchish bekor boʻladi: undagi maʼlumot har qanday nusxadan yangi.
+- **Server keyin qaytsa,** reconciler koʻchganlarning konteynerlarini “yetim” deb olib tashlaydi, volume’larga tegmaydi.
+
+### 7.2.2 Zaxira panel
+
+`servers/standby.ts`. Panel turgan serverning zaxira serverida xuddi shu image’dan `ploy-control` konteyneri turadi,
+lekin `standby.json` belgisi tufayli faqat kutadi. Asosiy panel unga Docker tunneli orqali (`putArchive`) kalitni,
+bazaning shifrlangan nusxasini (5 daqiqada bir), `files/` dagi fayllarni va har daqiqa hayot belgisini yuboradi.
+Zaxira panel belgi toʻxtasa, asosiy mashinaning 22, 80, 443 va 3000 portlari javob bermasa va oʻzida internet boʻlsa,
+`PLOY_FAILOVER_MINUTES` dan keyin nusxani `applyRestore` bilan joyiga qoʻyadi. Bazada zaxira server `local` ga, eski
+mashina esa zaxirasi shu server boʻlgan, oʻchiq `ssh` serverga aylanadi: undagi ilovalarni 7.2.1 qayta kutmasdan koʻchiradi.
+
+**Ikki panel bitta serverni boshqarmasligi kerak:** har biri boshqasi ishga tushirganini oʻchirardi. Shuning uchun yangi
+panel yetib borgan har bir serverda `ploy-replaced-<installation>` volume’ini qoldiradi. `installation` bazada emas,
+faylda turadi, shuning uchun nusxadan boshqa joyda tiklangan panel oʻzini almashtirilgan deb oʻylamaydi. Belgi
+umumiy kalit bilan imzolangan (HMAC): serverning root’i soxta belgi bilan panelni toʻxtata olmaydi va kalitini kirita
+olmaydi. Oʻzining belgisini koʻrgan panel `retired.json` yozadi, yangi panelning ochiq kalitini oʻz mashinasining
+`authorized_keys` fayliga qoʻshadi va toʻxtaydi.
+
+Ochiq cheklov: ikkala mashina ham tirik, lekin bir-birini koʻrmasa (tarmoq boʻlinishi), aloqa tiklanguncha ikkala
+panel ham ishlaydi.
 
 ### 7.3 Xato sabablari va lokalizatsiya
 
@@ -831,11 +873,12 @@ diagnostika esa yoʻqolmaydi.
 - **Panel toʻxtasa, ilovalar toʻxtamaydi.** Konteynerlar va Caddy har bir serverda mustaqil ishlaydi; panel faqat
   boshqaradi. Jonli sinovda panel qayta ishga tushganda ham, uning mashinasi butunlay yoʻqolganda ham boshqa
   serverlardagi ilovalar uzilmadi.
-- **Panel bitta nusxada ishlaydi.** Avtomatik almashinish (HA) yoʻq: SQLite bitta fayl, bitta yozuvchi. Oʻrniga tez
-  tiklash bor (7.2): jonli sinovda toza oʻrnatishdan tiklangan panelgacha taxminan 20 soniya ketdi (image tayyor
-  boʻlganda). Shu vaqt ichida deploy va cron ishlamaydi.
-- **Server yoʻqolsa, undagi ilovalar boshqa serverga oʻzi koʻchmaydi.** Nusxalar (`replicas`) bitta serverda turadi.
-  Qayta deploy va bazani zaxiradan tiklash kerak.
+- **Bir vaqtda bitta panel ishlaydi.** SQLite bitta fayl, bitta yozuvchi. Zaxira server tanlansa, uning oʻrnini ikkinchi
+  panel egallaydi (7.2.2), oxirgi 5 daqiqadagi oʻzgarishlar yoʻqolishi mumkin. Tanlanmasa, nusxadan tiklash bor (7.2).
+  Shu vaqt ichida deploy va cron ishlamaydi.
+- **Koʻchish uzilishsiz emas.** Nusxalar (`replicas`) bitta serverda turadi. Server oʻlsa, ilovalar bir necha daqiqadan
+  keyin zaxira serverda ishga tushadi (7.2.1), bazalar oxirgi nusxa holatida. Oʻz domenlarining DNS yozuvini egasi
+  almashtiradi. Uzilishsiz baza kerak boʻlsa, replikatsiyali tashqi baza ishlating.
 - **Docker soketi serverdagi root huquqi demakdir.** Panelni egallagan odam unga ulangan barcha serverlarni egallaydi.
   Bu shunday panellarning hammasiga xos, kamaytirish yoʻllari: panelni ilovalarsiz alohida kichik serverga qoʻying,
   ilovalarni SSH serverlarda ishlating, 2FA yoki passkey yoqing, panelga faqat HTTPS domen orqali kiring.
@@ -953,7 +996,19 @@ javob beradigan oʻrinbosarlar turadi, har ellikinchisi umuman javob bermaydi. N
 | Panelning eng uzun toʻxtashi | 34 ms | 25 ms |
 | Panel xotirasi | 103–130 MB | 107–132 MB |
 
-Bu panelning oʻzini oʻlchaydi, haqiqiy Docker va SSH ni emas (uni `scripts/live` sinaydi, uchta server bilan).
+Bu panelning oʻzini oʻlchaydi, haqiqiy Docker va SSH ni emas. Haqiqiysini `scripts/live/fleet.ts` oʻlchaydi
+(`load.yml`, oyda bir marta): SSH orqali ulangan 20 ta alohida Docker va ulardagi 200 ta ilova. Hammasi bitta GitHub
+mashinasida turadi, shuning uchun server va tarmoq tezligini emas, panelning chidashini koʻrsatadi. Natija (2026-12-24):
+
+| | Vaqti | Sahifa soʻrovi, 95% | Panel xotirasi |
+|---|---|---|---|
+| 20 serverni birdaniga qoʻshish | 7 s | 138 ms gacha | 166 MB |
+| 200 ilovani birdaniga joylashtirish | 32 s | 39 ms gacha | 265 MB |
+| Hammasini uzilishsiz qayta joylashtirish (8 tadan) | 269 s | 24 ms gacha | 350 MB |
+| Bitta server oʻlganini sezish, qolgan 19 tasi ishlab turibdi | 28 s | 16 ms gacha | 308 MB |
+| Panel qayta ishga tushib, hamma serverga ulanishi | 4 s | | |
+
+Qayta joylashtirishda vaqtning koʻpi eski nusxalarning trafikni yakunlashini kutishga ketadi (`PLOY_DRAIN_SECONDS`).
 
 ## 9. Ijro rejasi
 

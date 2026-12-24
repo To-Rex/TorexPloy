@@ -6,11 +6,13 @@
  * answer on their side. A step that needs the values asks for them with `reveal: true`, which waits for the
  * person's yes and is refused on a connection that may only read.
  *
- * Text has no fields to go by, so it is covered three ways: by what a value looks like (a private key, a password
- * hash, a known token format), by the name it stands beside (`DB_PASSWORD=…`), and by being a value the panel
- * itself stores for something it runs. Files that are secret as a whole are not read at all without `reveal`.
- * shortcut: a value the panel does not know, printed without its name (`cut -d= -f2`), is not recognised; upgrade
- * by running read-only commands as a user without access to those files.
+ * Text has no fields to go by, so it is covered four ways: by what a value looks like (a private key, a password
+ * hash, a known token format), by looking random the way generated passwords do, by the name it stands beside
+ * (`DB_PASSWORD=…`), and by being a value the panel itself stores for something it runs. Files that are secret as a
+ * whole are not read at all without `reveal`.
+ * shortcut: a value the panel does not know, printed without its name (`cut -d= -f2`), is not recognised when it is
+ * made of words, short, or hexadecimal like a commit or a digest; upgrade by running read-only commands as a user
+ * without access to those files.
  */
 import type { Context } from '../context.ts';
 import { shellWords, splitCommand, type Word } from './risk.ts';
@@ -41,6 +43,8 @@ export function maskSecrets(value: unknown): { value: unknown; masked: boolean }
   };
   const visit = (node: unknown, key: string | null): unknown => {
     if (typeof node === 'string') {
+      // The next page is asked for with it.
+      if (key !== null && /cursor$/i.test(key)) return node;
       if (key !== null && node.length > 0 && SECRET_FIELD.test(key) && !NOT_SECRET_FIELD.test(key)) return hide();
       return scrubText(node);
     }
@@ -77,6 +81,19 @@ const SHAPES: [RegExp, string][] = [
   [/\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g, HIDDEN],
   [/\b(Bearer|Basic) +[A-Za-z0-9._~+/=-]{12,}/g, `$1 ${HIDDEN}`],
 ];
+/** A long word of letters and digits: what a generated password or a token without a known form is made of. */
+const LONG_WORD = /(?<![\w+/=-])[\w+/-]{20,}={0,2}/g;
+
+/** Whether a word mixes capitals, small letters and digits the way chance does, and names, paths and digests do not. */
+function looksRandom(word: string): boolean {
+  // The checksum of a package and a public SSH key are as random, and nobody's secret.
+  if (/^(sha\d{3}-|AAAA[BCE])/.test(word)) return false;
+  const kinds = [...word.replace(/[^A-Za-z0-9]/g, '')].map((char) => (char <= '9' ? 0 : char <= 'Z' ? 1 : 2));
+  if (new Set(kinds).size < 3) return false;
+  // By chance six neighbours in ten are of different kinds; in words joined by capitals about three.
+  return kinds.filter((kind, index) => index > 0 && kind !== kinds[index - 1]).length >= kinds.length * 0.42;
+}
+
 /** Password hashes as crypt(3), Apache and the common libraries write them. */
 const PASSWORD_HASH = /\$(?:1|2[abxy]?|5|6|7|y|gy|apr1|argon2(?:id|i|d)|scrypt|pbkdf2[\w-]*)\$[^\s:"',]{8,}/g;
 const PRIVATE_KEY = /(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)([\s\S]*?)(-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
@@ -147,7 +164,8 @@ export function maskText(text: string, options: MaskOptions = {}): string {
   out = out.replace(/^([ \t]*(?:[^\s:=]{1,300}:\d+[:-][ \t]*)?(?:-[ \t]+)?)([A-Za-z_][\w.-]*)([ \t]*:[ \t]*|[ \t]*=[ \t]*)(\S.*)$/gm, (whole, head: string, name: string, sign: string, value: string) =>
     secretName(name) && !PLAIN.test(value.trim()) && !REFERENCE.test(value.trim()) ? `${head}${name}${sign}${HIDDEN}` : whole,
   );
-  return out.replace(/^([ \t]*(?:requirepass|masterauth)[ \t]+)(\S+)/gm, `$1${HIDDEN}`);
+  out = out.replace(/^([ \t]*(?:requirepass|masterauth)[ \t]+)(\S+)/gm, `$1${HIDDEN}`);
+  return out.replace(LONG_WORD, (word, at: number, whole: string) => (looksRandom(word) && !/SHA256:$/i.test(whole.slice(Math.max(0, at - 7), at)) ? HIDDEN : word));
 }
 
 // ---------------------------------------------------------------------------

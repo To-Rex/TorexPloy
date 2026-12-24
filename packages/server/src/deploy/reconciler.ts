@@ -137,7 +137,9 @@ export class Reconciler {
 
     // ------------------------------------------------------------ services
     const services = stores.services.listForServer(serverId);
-    const serviceIds = new Set(services.map((service) => service.id));
+    // A service that is being moved here has its container before it belongs here.
+    const arriving = stores.servers.moves().filter((move) => move.toServerId === serverId).flatMap((move) => move.services);
+    const serviceIds = new Set([...services.map((service) => service.id), ...arriving]);
     for (const service of services) {
       if (service.status === 'provisioning' || service.status === 'restarting') continue;
       const container = byName.get(service.containerName);

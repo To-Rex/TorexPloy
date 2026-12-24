@@ -74,8 +74,10 @@ if [ -z "$IMAGE" ]; then
   esac
   # The commit being built is stamped into the image so the panel can tell whether the branch moved on.
   COMMIT=$(git -C "$SOURCE" rev-parse HEAD 2>/dev/null || true)
-  BUILD_ARGS="--build-arg PLOY_COMMIT=$COMMIT --build-arg PLOY_BUILT_AT=$(date -u +%FT%TZ)"
+  BUILD_ARGS="--build-arg PLOY_COMMIT=$COMMIT --build-arg PLOY_BUILT_AT=$(date -u +%FT%TZ) --build-arg PLOY_PACKAGES_AS_OF=$(date -u +%F)"
   say "Building the control-plane image${COMMIT:+ ($(printf '%.7s' "$COMMIT"))}"
+  # The base image may have been fixed since this server last fetched it; without the registry the one here does.
+  docker pull -q "$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' "$SOURCE/Dockerfile" | head -n 1)" || true
   # shellcheck disable=SC2086 # BUILD_ARGS is intentionally split into flags.
   DOCKER_BUILDKIT=1 docker build $BUILD_ARGS -t torexploy:latest "$SOURCE"
   IMAGE=torexploy:latest
@@ -98,6 +100,8 @@ PUBLISH=""
 # Where the panel looks for newer versions: the prebuilt image it was given, else the GitHub branch it was built from.
 UPDATE_ENV="-e PLOY_UPDATE_REPO=$UPDATE_REPO -e PLOY_UPDATE_BRANCH=$REF"
 [ -z "$UPDATE_IMAGE" ] || UPDATE_ENV="$UPDATE_ENV -e PLOY_UPDATE_IMAGE=$UPDATE_IMAGE"
+
+[ -z "${PLOY_FAILOVER_MINUTES:-}" ] || UPDATE_ENV="$UPDATE_ENV -e PLOY_FAILOVER_MINUTES=$PLOY_FAILOVER_MINUTES"
 
 say "Starting TorexPloy"
 # shellcheck disable=SC2086 # PUBLISH and UPDATE_ENV are intentionally split into flags.

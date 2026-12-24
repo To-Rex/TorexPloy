@@ -12,54 +12,12 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { concatZip, createZip, type ApplicationDto, type BackupDto, type DbRunResultDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceDto, type VolumeBackupDto, type VolumeDto } from '../../packages/shared/src/index.ts';
+import { api, CONTROL, docker, PANEL, session, step, until } from './panel.ts';
 
-const PANEL = process.env.LIVE_PANEL ?? 'http://127.0.0.1:3000';
 const SERVERS = Number(process.env.LIVE_SERVERS ?? 3);
 const UPLOAD_MB = Number(process.env.LIVE_UPLOAD_MB ?? 300);
-const CONTROL = 'ploy-control';
 const DATA = '/var/lib/torexploy';
 const PASSWORD = randomBytes(18).toString('base64url');
-let cookie = '';
-
-const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-
-async function api<T>(method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<T> {
-  const response = await fetch(`${PANEL}${path}`, {
-    method,
-    headers: { 'x-ploy-request': '1', cookie, ...(raw === undefined ? (body === undefined ? {} : { 'content-type': 'application/json' }) : { 'content-type': 'application/zip' }) },
-    ...(raw !== undefined ? { body: raw as BodyInit } : body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const set = response.headers.getSetCookie().map((entry) => entry.split(';')[0]!);
-  if (set.length > 0) cookie = set.join('; ');
-  const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path} -> ${response.status} ${text.slice(0, 400)}`);
-  return JSON.parse(text) as T;
-}
-
-async function until<T>(what: string, seconds: number, probe: () => Promise<T | undefined | false> | T | undefined | false): Promise<T> {
-  const deadline = Date.now() + seconds * 1000;
-  let last: unknown;
-  while (Date.now() < deadline) {
-    try {
-      const value = await probe();
-      if (value !== undefined && value !== false) return value;
-    } catch (error) {
-      last = error;
-    }
-    await sleep(1_000);
-  }
-  throw new Error(`Timed out after ${seconds} s waiting for ${what}${last === undefined ? '' : `: ${String(last)}`}`);
-}
-
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-  const started = performance.now();
-  const value = await run().catch((error: unknown) => {
-    console.error(`FAIL ${((performance.now() - started) / 1000).toFixed(1).padStart(6)} s  ${name}`);
-    throw error;
-  });
-  console.log(`ok   ${((performance.now() - started) / 1000).toFixed(1).padStart(6)} s  ${name}${typeof value === 'string' ? `: ${value}` : ''}`);
-  return value;
-}
 
 async function deployed(app: ApplicationDto, deploymentId: string): Promise<DeploymentDto> {
   return until(`the deployment of ${app.name}`, 420, async () => {
@@ -73,7 +31,7 @@ async function deployed(app: ApplicationDto, deploymentId: string): Promise<Depl
 }
 
 async function logOf(deployment: DeploymentDto): Promise<string> {
-  return (await fetch(`${PANEL}/api/deployments/${deployment.id}/log.txt`, { headers: { cookie } })).text();
+  return (await fetch(`${session.panel}/api/deployments/${deployment.id}/log.txt`, { headers: { cookie: session.cookie } })).text();
 }
 
 /** An image starts deploying as it is created; an upload waits for its archive (`deploymentId` null). */
@@ -92,7 +50,7 @@ const visit = (host: string, machine: string | null): string =>
 
 /** Type into a real terminal and give back everything it printed. */
 async function terminal(app: ApplicationDto, input: string[], done: RegExp): Promise<{ output: string; exit: number | null }> {
-  const socket = new WebSocket(`${PANEL.replace('http', 'ws')}/api/applications/${app.id}/terminal?cols=100&rows=40&shell=sh`, { headers: { cookie, origin: PANEL } });
+  const socket = new WebSocket(`${PANEL.replace('http', 'ws')}/api/applications/${app.id}/terminal?cols=100&rows=40&shell=sh`, { headers: { cookie: session.cookie, origin: PANEL } });
   let output = '';
   let ready = false;
   let exit: number | null | undefined;
@@ -227,8 +185,9 @@ await step(`an archive of ${UPLOAD_MB} MB is received`, async () => {
   return `${(archive.length / 1e6 / seconds).toFixed(0)} MB/s, peak memory ${before} -> ${after} MB`;
 });
 
-const database = await step('a PostgreSQL backup brings the rows back', async () => {
-  const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'postgres', name: 'db', serverId: local.id });
+/** A database with 50000 rows and a finished backup of them. */
+async function filledDatabase(name: string, server: ServerDto) {
+  const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'postgres', name, serverId: server.id });
   await until('PostgreSQL', 180, async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running');
   const tree = await until('its database', 60, async () => (await api<{ database: string }>('GET', `/api/services/${service.id}/credentials`)).database);
   const run = async (sql: string): Promise<DbRunResultDto> => {
@@ -240,23 +199,53 @@ const database = await step('a PostgreSQL backup brings the rows back', async ()
   await run('CREATE TABLE live (id int); INSERT INTO live SELECT generate_series(1, 50000);');
   const backup = await api<BackupDto>('POST', `/api/services/${service.id}/backups`);
   await until('the backup', 120, async () => (await api<BackupDto[]>('GET', `/api/services/${service.id}/backups`)).find((entry) => entry.id === backup.id)?.status === 'succeeded');
+  return { service, backup, run, count: async () => Number((await run('SELECT count(*) FROM live')).results[0]!.rows[0]![0]) };
+}
+
+const database = await step('a PostgreSQL backup brings the rows back', async () => {
+  const { service, backup, run, count } = await filledDatabase('db', local);
   await run('DELETE FROM live');
   await api('POST', `/api/services/${service.id}/backups/${backup.id}/restore`);
-  await until('the rows', 60, async () => String((await run('SELECT count(*) FROM live')).results[0]!.rows[0]![0]) === '50000');
+  await until('the rows', 60, async () => (await count()) === 50_000);
   return service;
 });
 
-const files = await step('a volume backup brings the files back with their owners and permissions', async () => {
-  const app = await imageApp(project.id, local, 'files');
+await step('a Redis backup brings the keys back, and what is written after is kept', async () => {
+  const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'redis', name: 'cache', serverId: local.id });
+  const running = async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running';
+  await until('Redis', 120, running);
+  const name = docker('ps', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
+  const redis = (command: string): string => docker('exec', name, 'sh', '-c', `redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ${command}`);
+  redis('mset first 1 second 2');
+  const backup = await api<BackupDto>('POST', `/api/services/${service.id}/backups`);
+  await until('the backup', 60, async () => (await api<BackupDto[]>('GET', `/api/services/${service.id}/backups`)).find((entry) => entry.id === backup.id)?.status === 'succeeded');
+  redis('set first changed');
+  redis('set later 1');
+  await api('POST', `/api/services/${service.id}/backups/${backup.id}/restore`);
+  assert.equal(await until('the keys', 30, () => redis('mget first second later')), '1\n2');
+  redis('set after kept');
+  docker('restart', name);
+  assert.equal(await until('Redis again', 60, () => redis('get after')), 'kept');
+  await until('it to be running', 60, running);
+});
+
+/** An application with files of every kind of owner in its volume, and a finished backup of them. */
+async function filledVolume(name: string, server: ServerDto, machine: string[]) {
+  const app = await imageApp(project.id, server, name);
   const volume = await api<VolumeDto>('POST', `/api/applications/${app.id}/volumes`, { name: 'data', mountPath: '/data' });
   await deployed(app, (await api<DeploymentDto>('POST', `/api/applications/${app.id}/deploy`, {})).id);
-  const inside = (command: string): string => docker('exec', docker('ps', '--filter', `label=ploy.app=${app.id}`, '--format', '{{.Names}}').split('\n')[0]!, 'sh', '-c', command);
+  const inside = (command: string, at = machine): string => docker(...at, 'exec', docker(...at, 'ps', '--filter', `label=ploy.app=${app.id}`, '--format', '{{.Names}}').split('\n')[0]!, 'sh', '-c', command);
   const state = 'cd /data && stat -c "%n %u:%g %a" . in in/note && cat in/note && readlink in/link';
   inside('cd /data && mkdir in && echo kept > in/note && ln -s note in/link && chown -R 1000:1001 . && chmod 750 in && chmod 640 in/note');
   const before = inside(state);
   const path = `/api/applications/${app.id}/volumes/${volume.id}`;
   const backup = await api<VolumeBackupDto>('POST', `${path}/backups`);
   await until('the backup', 120, async () => (await api<VolumeBackupDto[]>('GET', `${path}/backups`)).find((entry) => entry.id === backup.id)?.status === 'succeeded');
+  return { app, path, backup, inside, state, before };
+}
+
+const files = await step('a volume backup brings the files back with their owners and permissions', async () => {
+  const { path, backup, inside, state, before } = await filledVolume('files', local, []);
   inside('rm -rf /data/in && echo later > /data/later');
   // Refused while the deployment above still retires the previous container.
   await until('the restore', 60, async () => (await api('POST', `${path}/backups/${backup.id}/restore`), true));
@@ -382,44 +371,125 @@ if (machines.length > 1) {
   });
 }
 
+/** Where the application `remote-<n>` runs: on its own server, until that one dies. */
+const at = machines.map((entry) => entry.machine);
+if (machines.length > 1) {
+  await step('a server dies: its applications, database and files start on its standby server, and it returns without them', async () => {
+    const [dead, spare] = machines as [(typeof machines)[number], (typeof machines)[number]];
+    const there = ['exec', spare.machine, 'docker'];
+    const [db, store] = await Promise.all([filledDatabase('far-db', dead.server), filledVolume('far-files', dead.server, ['exec', dead.machine, 'docker'])]);
+    await api('POST', `/api/applications/${store.app.id}/links`, { serviceId: db.service.id });
+    await api('PATCH', `/api/servers/${dead.server.id}`, { standbyServerId: spare.server.id, standbyData: true });
+    const running = (args: string[]): string[] => docker(...args, 'ps', '--format', '{{.Names}}').split('\n').filter((name) => /remote-1|far-|moved|stack/.test(name));
+    // Without the part that names the deployment.
+    const what = (names: string[]): string[] => [...new Set(names.map((name) => name.replace(/-[a-z0-9]{8}-\d+$/, '')))].sort();
+    const before = what(running(['exec', dead.machine, 'docker']));
+    assert.equal(before.length, 6, before.join());
+    docker('pause', dead.machine);
+    const died = Date.now();
+    await until('everything to move', 900, async () => {
+      const { applications, services } = await api<{ applications: ApplicationDto[]; services: ServiceDto[] }>('GET', `/api/projects/${project.id}`);
+      return [...applications, ...services].every((entry) => entry.serverId !== dead.server.id);
+    });
+    const moved = Math.round((Date.now() - died) / 1000);
+    for (const [host, text] of [['remote-1', /Welcome to nginx/], ['moved', /^again v\d+/], ['stack', /composed/]] as const) await until(`the page of ${host}`, 240, () => text.test(visit(`${host}.live.example.com`, spare.machine)));
+    const back = Math.round((Date.now() - died) / 1000);
+    assert.equal(await db.count(), 50_000);
+    assert.equal(await until('the files', 60, () => store.inside(store.state, there)), store.before);
+    docker('unpause', dead.machine);
+    await until('it to return without them', 180, () => running(['exec', dead.machine, 'docker']).length === 0);
+    assert.ok(docker('exec', dead.machine, 'docker', 'volume', 'ls', '-q').split('\n').filter((name) => /^ploy-(vol|data)-/.test(name)).length >= 2, 'its volumes are still there');
+    assert.deepEqual(what(running(there)), before);
+    at[0] = spare.machine;
+    return `everything had moved ${moved} s after it died, the pages answered after ${back} s`;
+  });
+}
+
 await step('the panel restarts: pages keep answering, the session and every server are back', async () => {
   docker('restart', CONTROL);
   assert.match(visit('web.live.example.com', null), /Welcome to nginx/);
   await until('the panel', 90, () => api('GET', '/api/health'));
   await until('every server', 120, async () => (await api<ServerDto[]>('GET', '/api/servers')).every((server) => server.status === 'ready'));
-  for (const [index, { machine }] of machines.entries()) assert.match(visit(`remote-${index + 1}.live.example.com`, machine), /Welcome to nginx/);
+  for (const [index, machine] of at.entries()) assert.match(visit(`remote-${index + 1}.live.example.com`, machine), /Welcome to nginx/);
 });
 
 await step('the machine of the panel is lost: a new panel takes over from the backup and its key', async () => {
   const cli = (...args: string[]): string => docker('exec', CONTROL, 'node', 'packages/server/src/cli.ts', ...args);
   const sudo = (...args: string[]): string => execFileSync('sudo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   const started = (machine: string, app: ApplicationDto): string => docker('exec', machine, 'sh', '-c', `docker inspect -f '{{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=ploy.app=${app.id})`);
-  const before = machines.map(({ machine }, index) => started(machine, remote[index]!));
+  const before = at.map((machine, index) => started(machine, remote[index]!));
   const file = cli('panel-backup').split('\n').at(-1)!;
   sudo('cp', file, '/root/old.backup');
   sudo('cp', `${DATA}/secret.key`, '/root/old.key');
   // Everything of the panel on this machine goes: its containers and its whole data directory.
   docker('rm', '-f', ...docker('ps', '-aq', '--filter', 'label=ploy.managed=true').split('\n'), CONTROL);
   sudo('rm', '-rf', DATA);
-  sudo('sh', 'deploy/install.sh');
+  sudo('env', `PLOY_FAILOVER_MINUTES=${process.env.PLOY_FAILOVER_MINUTES ?? 5}`, 'sh', 'deploy/install.sh');
   await until('the new panel', 90, () => api('GET', '/api/health'));
   await assert.rejects(api('GET', '/api/servers'), /401/, 'the new panel knows nobody');
   sudo('cp', '/root/old.backup', '/root/old.key', DATA);
   cli('restore', `${DATA}/old.backup`, `${DATA}/old.key`);
   docker('restart', CONTROL);
-  cookie = '';
+  session.cookie = '';
   await until('the restored panel', 90, () => api('GET', '/api/health'));
   await api('POST', '/api/auth/login', { email: 'live@example.com', password: PASSWORD });
   await until('every server', 180, async () => {
     const all = await api<ServerDto[]>('GET', '/api/servers');
     return all.length === machines.length + 1 && all.every((server) => server.status === 'ready');
   });
-  assert.deepEqual(machines.map(({ machine }, index) => started(machine, remote[index]!)), before, 'applications on other servers were touched');
+  assert.deepEqual(at.map((machine, index) => started(machine, remote[index]!)), before, 'applications on other servers were touched');
   if (remote.length > 0) await api('POST', `/api/applications/${remote[0]!.id}/restart`);
   // What ran on the lost machine is deployed again from what the panel remembers.
   await deployed(web, (await api<DeploymentDto>('POST', `/api/applications/${web.id}/deploy`, {})).id);
   await until('the page on the new machine', 60, () => /Welcome to nginx/.test(visit('web.live.example.com', null)));
 });
+
+if (machines.length > 1) {
+  await step('the machine of the panel dies for good: the standby panel takes over, moves what ran there, and the old panel gives way', async () => {
+    const spare = machines.at(-1)!;
+    const all = () => api<{ applications: ApplicationDto[]; services: ServiceDto[] }>('GET', `/api/projects/${project.id}`);
+    // Nothing is left of most of what the steps before made here, and building it all again would prove nothing more.
+    const { applications, services } = await all();
+    for (const app of applications) if (app.serverId === local.id && app.id !== web.id) await api('DELETE', `/api/applications/${app.id}`);
+    for (const service of services) if (service.serverId === local.id) await api('DELETE', `/api/services/${service.id}`);
+    const [db, store] = await Promise.all([filledDatabase('last-db', local), filledVolume('last-files', local, []), nodeApp('late', local)]);
+    await api('PATCH', `/api/servers/${local.id}`, { standbyServerId: spare.server.id, standbyData: true });
+    const ready = await until('the standby panel', 600, async () => {
+      const { panelStandby } = await api<ServerDto>('GET', `/api/servers/${local.id}`);
+      if (panelStandby?.error != null) throw new Error(panelStandby.error);
+      return panelStandby?.at ?? false;
+    });
+    assert.ok(Date.parse(ready) > 0);
+    const others = at.map((machine, index) => docker('exec', machine, 'sh', '-c', `docker inspect -f '{{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=ploy.app=${remote[index]!.id})`));
+    docker('stop', '-t', '5', CONTROL, ...docker('ps', '-q', '--filter', 'label=ploy.managed=true').split('\n'));
+    const died = Date.now();
+    session.panel = `http://${docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', spare.machine)}:3000`;
+    session.cookie = '';
+    await until('the second panel', 600, async () => (await api<{ status: string }>('GET', '/api/health')).status !== 'standby');
+    const over = Math.round((Date.now() - died) / 1000);
+    await api('POST', '/api/auth/login', { email: 'live@example.com', password: PASSWORD });
+    const servers = await api<ServerDto[]>('GET', '/api/servers');
+    assert.deepEqual([servers.find((server) => server.kind === 'local')?.id, servers.find((server) => server.id === local.id)?.kind], [spare.server.id, 'ssh']);
+    await until('everything to move', 600, async () => {
+      const now = await all();
+      return [...now.applications, ...now.services].every((entry) => entry.serverId !== local.id);
+    });
+    for (const [host, text] of [['web', /Welcome to nginx/], ['late', /^built v\d+/]] as const) await until(`the page of ${host}`, 240, () => text.test(visit(`${host}.live.example.com`, spare.machine)));
+    const back = Math.round((Date.now() - died) / 1000);
+    assert.equal(await db.count(), 50_000);
+    assert.equal(await until('the files', 60, () => store.inside(store.state, ['exec', spare.machine, 'docker'])), store.before);
+    assert.deepEqual(at.map((machine, index) => docker('exec', machine, 'sh', '-c', `docker inspect -f '{{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=ploy.app=${remote[index]!.id})`)), others, 'applications on other servers were touched');
+    // The old machine returns with a panel that knows nothing of all this.
+    docker('start', CONTROL);
+    await until('the old panel to give way', 120, async () => {
+      const response = await fetch(PANEL);
+      return response.status === 503 && (await response.text()).includes(':3000');
+    });
+    assert.match(execFileSync('sudo', ['cat', '/root/.ssh/authorized_keys'], { encoding: 'utf8' }), /torexploy-/, 'and lets the new one in');
+    assert.equal((await api<ServerDto[]>('GET', '/api/servers')).length, servers.length);
+    return `took over ${over} s after the machine died, its pages answered after ${back} s`;
+  });
+}
 
 await step('nothing was logged as an error', async () => {
   const lines = docker('logs', CONTROL).split('\n').filter((line) => /"level":"error"|\bERROR\b|\bunhandled/i.test(line));

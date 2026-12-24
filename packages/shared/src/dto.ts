@@ -314,6 +314,12 @@ export interface ServerDto {
   proxy: { running: boolean; version: string | null } | null;
   /** The server that builds images for this one; null when it builds them itself. */
   buildServerId: string | null;
+  /** The server that takes over when this one dies; null leaves everything where it is. */
+  standbyServerId: string | null;
+  /** Whether databases and volumes go along, from their last backup. */
+  standbyData: boolean;
+  /** On the panel's own server: when the second panel on its standby server last received everything. Null without one. */
+  panelStandby: { at: string | null; error: string | null } | null;
   applicationCount: number;
   serviceCount: number;
   lastSeenAt: string | null;

@@ -4,7 +4,7 @@
 # carries sources, not a compiled bundle. The dashboard is built in its own
 # stage and only its static output is shipped. The external builders —
 # Nixpacks, Railpack and pack (Cloud Native Buildpacks) — are static binaries
-# fetched in a stage of their own, checked against the pinned sha256 sums
+# fetched, with buildx and compose, in a stage of their own, checked against the pinned sha256 sums
 # below and copied in, so the runtime image carries no download tooling.
 
 # Builder CLI versions (see packages/server/src/build/{nixpacks,railpack,buildpacks}.ts).
@@ -19,6 +19,12 @@ ARG RAILPACK_SHA256_AMD64=95342c705a29a0bed31108d03726dbdfb9d4e128464926e13430ce
 ARG RAILPACK_SHA256_ARM64=0b78b33ae8c3331a8442a0956959dea3b5febda0de1525d8c088c7544c779984
 ARG PACK_SHA256_AMD64=bfe7d0d2db7516eb1dd3d17a001746cd11e5ac2263f097ca43987fe32f69ed30
 ARG PACK_SHA256_ARM64=a8748679a55805b80571da062e4743aec09b4ddcc91239be39298a8062d25fe4
+# Docker's buildx and compose, built by .github/workflows/plugins.yml with libraries newer than their own releases have.
+ARG PLUGINS_RELEASE=plugins-0.39.1-5.8.1-2
+ARG BUILDX_SHA256_AMD64=77fe4035472ee2bd22c8d1c41db5792222ed07727573c074f91d3ce9a33bf27e
+ARG BUILDX_SHA256_ARM64=a0392209a4d720fddc7e825fe54d5adfd47069c06ab18de482650e36602d1315
+ARG COMPOSE_SHA256_AMD64=d85ff10743bb7b54566b67f3c509d771037cfb13d77e6d003fcf965e8ddde3d4
+ARG COMPOSE_SHA256_ARM64=6baa5c4a59300c57089760d45295734c8d7bf97c54c9d2e5cbb238a363990963
 # Build identity: the git commit and time this image was made from. The panel compares the commit with the
 # tracked branch to offer updates; empty for an ad-hoc build (then any published commit counts as newer).
 ARG PLOY_COMMIT=
@@ -53,10 +59,15 @@ ARG RAILPACK_SHA256_AMD64
 ARG RAILPACK_SHA256_ARM64
 ARG PACK_SHA256_AMD64
 ARG PACK_SHA256_ARM64
+ARG PLUGINS_RELEASE
+ARG BUILDX_SHA256_AMD64
+ARG BUILDX_SHA256_ARM64
+ARG COMPOSE_SHA256_AMD64
+ARG COMPOSE_SHA256_ARM64
 RUN set -eu; \
     case "$TARGETARCH" in \
-      amd64) nix_arch=x86_64;  rp_arch=x86_64; pack_arch=linux;       nix_sha="$NIXPACKS_SHA256_AMD64"; rp_sha="$RAILPACK_SHA256_AMD64"; pack_sha="$PACK_SHA256_AMD64" ;; \
-      arm64) nix_arch=aarch64; rp_arch=arm64;  pack_arch=linux-arm64; nix_sha="$NIXPACKS_SHA256_ARM64"; rp_sha="$RAILPACK_SHA256_ARM64"; pack_sha="$PACK_SHA256_ARM64" ;; \
+      amd64) nix_arch=x86_64;  rp_arch=x86_64; pack_arch=linux;       nix_sha="$NIXPACKS_SHA256_AMD64"; rp_sha="$RAILPACK_SHA256_AMD64"; pack_sha="$PACK_SHA256_AMD64"; buildx_sha="$BUILDX_SHA256_AMD64"; compose_sha="$COMPOSE_SHA256_AMD64" ;; \
+      arm64) nix_arch=aarch64; rp_arch=arm64;  pack_arch=linux-arm64; nix_sha="$NIXPACKS_SHA256_ARM64"; rp_sha="$RAILPACK_SHA256_ARM64"; pack_sha="$PACK_SHA256_ARM64"; buildx_sha="$BUILDX_SHA256_ARM64"; compose_sha="$COMPOSE_SHA256_ARM64" ;; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; \
@@ -69,14 +80,21 @@ RUN set -eu; \
     wget -qO /tmp/pack.tgz "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-${pack_arch}.tgz"; \
     echo "${pack_sha}  /tmp/pack.tgz" | sha256sum -c -; \
     tar -xzf /tmp/pack.tgz -C /out pack; \
-    chmod 755 /out/nixpacks /out/railpack /out/pack
+    mkdir /out/plugins; \
+    for plugin in buildx compose; do wget -qO "/out/plugins/docker-$plugin" "https://github.com/To-Rex/TorexPloy/releases/download/${PLUGINS_RELEASE}/docker-$plugin-${TARGETARCH}"; done; \
+    echo "${buildx_sha}  /out/plugins/docker-buildx" | sha256sum -c -; \
+    echo "${compose_sha}  /out/plugins/docker-compose" | sha256sum -c -; \
+    chmod 755 /out/nixpacks /out/railpack /out/pack /out/plugins/*
 
 FROM node:26-alpine AS runtime
 # docker CLI + buildx drive BuildKit builds; git fetches sources; openssh reaches remote servers.
-# The upgrade takes the security fixes Alpine published after the base image was made.
-RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-buildx docker-cli-compose git openssh-client tini ca-certificates
+# The upgrade takes the security fixes Alpine published after the base image was made. Whoever builds passes the day,
+# or the build cache would keep answering with the packages of the first build.
+ARG PLOY_PACKAGES_AS_OF=
+RUN echo "Packages as of ${PLOY_PACKAGES_AS_OF:-now}" && apk upgrade --no-cache && apk add --no-cache docker-cli git openssh-client tini ca-certificates
 # nixpacks and railpack (Railway's builders) and pack (Heroku/Paketo buildpacks) run as CLIs here.
 COPY --from=tools /out/nixpacks /out/railpack /out/pack /usr/local/bin/
+COPY --from=tools /out/plugins/ /usr/libexec/docker/cli-plugins/
 WORKDIR /app
 ENV NODE_ENV=production \
     PLOY_DATA_DIR=/var/lib/torexploy \

@@ -1,6 +1,6 @@
 # The panel against real things (scripts/live/live.ts): installed by deploy/install.sh on a clean machine, it deploys
 # to its own Docker and to three "servers" with daemons of their own over SSH, opens terminals, receives a large
-# archive, restores a database backup, loses a server and restarts. The unit tests use stand-ins for all of these.
+# archive, restores backups, loses a server, the panel, and then the machine of the panel. The unit tests use stand-ins for all of these.
 name: live
 
 on:
@@ -20,7 +20,10 @@ concurrency:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      # The steps that lose a machine wait this long before anything moves.
+      PLOY_FAILOVER_MINUTES: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7
@@ -36,7 +39,7 @@ jobs:
           sudo fuser -k 80/tcp 443/tcp || true
           sleep 1; sudo ss -ltnp 'sport = :80 or sport = :443'
       - name: Install the panel
-        run: sudo sh deploy/install.sh
+        run: sudo --preserve-env=PLOY_FAILOVER_MINUTES sh deploy/install.sh
       - name: Live test
         run: node scripts/live/live.ts
       - name: What the panel logged

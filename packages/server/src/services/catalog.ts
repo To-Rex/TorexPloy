@@ -49,7 +49,9 @@ export interface BackupSpec {
   /** Command whose stdout is the backup. */
   dump: (credentials: Credentials) => string[];
   /** Command that restores from `path` inside the container; null when restore is not supported. */
-  restore: ((credentials: Credentials, path: string) => string[]) | null;
+  restore: (credentials: Credentials, path: string) => string[];
+  /** The engine reads what was restored only when it starts. */
+  restart?: true;
 }
 
 export interface CatalogEntry {
@@ -230,7 +232,18 @@ export const CATALOG: Record<ServiceType, CatalogEntry> = {
       extension: 'rdb',
       gzip: true,
       dump: () => sh('redis-cli -a "$REDIS_PASSWORD" --no-auth-warning --rdb /tmp/ploy-backup.rdb >/dev/null && cat /tmp/ploy-backup.rdb && rm -f /tmp/ploy-backup.rdb'),
-      restore: null,
+      // Redis reads a snapshot only as it starts, so the one of the backup takes the place of its append-only files while
+      // nothing is written to them. It is checked first: a damaged one changes nothing.
+      restore: (_c, path) =>
+        sh(`set -e; cd /data; new=ploy-restore; r() { redis-cli -a "$REDIS_PASSWORD" --no-auth-warning "$@" | grep -q OK; }
+rm -rf $new; mkdir $new; gunzip -c ${path} > $new/appendonly.aof.1.base.rdb
+redis-check-rdb $new/appendonly.aof.1.base.rdb >/dev/null || { rm -rf $new; echo 'This is not a whole Redis snapshot' >&2; exit 1; }
+: > $new/appendonly.aof.1.incr.aof
+printf 'file appendonly.aof.1.base.rdb seq 1 type b\nfile appendonly.aof.1.incr.aof seq 1 type i\n' > $new/appendonly.aof.manifest
+r config set save ''; r config set appendonly no
+rm -rf ploy-replaced; { mv appendonlydir ploy-replaced && mv $new appendonlydir; } || { r config set appendonly yes; exit 1; }
+rm -rf ploy-replaced`),
+      restart: true,
     },
   },
 

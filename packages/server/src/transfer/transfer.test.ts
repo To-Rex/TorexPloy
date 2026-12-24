@@ -1,7 +1,7 @@
 /**
  * A project moved from one panel to another, end to end, against a Docker
  * double that keeps volumes' files in memory: a PostgreSQL database (dumped
- * and restored), a Redis without a dump (its files copied), an application
+ * and restored), a RabbitMQ without a dump (its files copied), an application
  * with variables, a volume, a domain, a cron job, a link and uploaded code,
  * and one that runs an image. The archive goes over by download and upload,
  * and by a transfer link the other panel pulls; a wrong passphrase, the
@@ -244,9 +244,9 @@ test('a project moves to another panel with its data, its code and its settings'
     assert.equal(stores.services.get(pg.id)!.status, 'running');
     docker.volumes.get(pg.volumeName)!.set('PG_VERSION_DATA', 'orders:42');
 
-    const cache = ctx.services.create(project, { type: 'redis', name: 'Cache', serverId: a.server.id }, { provision: false });
+    const cache = ctx.services.create(project, { type: 'rabbitmq', name: 'Cache', serverId: a.server.id }, { provision: false });
     await ctx.services.provision(cache.id);
-    docker.volumes.get(cache.volumeName)!.set('dump.rdb', 'redis-bytes');
+    docker.volumes.get(cache.volumeName)!.set('mnesia.db', 'queue-bytes');
 
     const web = stores.applications.create({
       projectId: project.id,
@@ -311,7 +311,7 @@ test('a project moves to another panel with its data, its code and its settings'
     assert.ok(exported.steps.some((step) => step.kind === 'database' && step.status === 'done'));
     assert.ok(exported.steps.some((step) => step.kind === 'volume' && step.status === 'done'));
     assert.ok(exported.steps.some((step) => step.kind === 'source' && step.status === 'done'));
-    // Redis has no dump: its container was frozen while its files were copied, and thawed after.
+    // RabbitMQ has no dump: its container was frozen while its files were copied, and thawed after.
     assert.deepEqual(docker.log.filter((line) => line.includes(cache.containerName)), [`pause ${cache.containerName}`, `unpause ${cache.containerName}`]);
 
     const download = await a.app.request(`/api/transfers/${exported.id}/download`, { headers: { authorization: `Bearer ${a.admin}` } }, BINDINGS);
@@ -363,9 +363,9 @@ test('a project moves to another panel with its data, its code and its settings'
     assert.equal(db.credentials.password, 'pg-secret-123', 'the same credentials');
     assert.equal(db.status, 'running');
     assert.equal(docker.volumes.get(db.volumeName)!.get('PG_VERSION_DATA'), 'orders:42', 'the dump was restored');
-    const redis = services.find((service) => service.type === 'redis')!;
-    assert.equal(docker.volumes.get(redis.volumeName)!.get('dump.rdb'), 'redis-bytes', 'its files were put back before it started');
-    assert.equal(redis.status, 'running');
+    const queue = services.find((service) => service.type === 'rabbitmq')!;
+    assert.equal(docker.volumes.get(queue.volumeName)!.get('mnesia.db'), 'queue-bytes', 'its files were put back before it started');
+    assert.equal(queue.status, 'running');
 
     const apps = b.stores.applications.listForProject(target.id);
     const newWeb = apps.find((app) => app.name === 'Web')!;

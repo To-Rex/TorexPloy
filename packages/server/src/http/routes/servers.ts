@@ -7,7 +7,7 @@ import { createServerSchema, METRIC_RANGE_WINDOWS, METRIC_RANGES, updateServerSc
 import type { Context } from '../../context.ts';
 import type { ContainerSummary } from '../../docker/client.ts';
 import { LABEL_APP, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE, PROXY_CONTAINER } from '../../docker/naming.ts';
-import { AppError, forbidden, notFound } from '../../lib/errors.ts';
+import { AppError, errorMessage, forbidden, notFound } from '../../lib/errors.ts';
 import type { ServerRecord } from '../../store/index.ts';
 import { audit, body, query, requireTeam, type Ctx, type Env } from '../core.ts';
 import { serverDto } from '../dto.ts';
@@ -47,11 +47,12 @@ export function registerServerRoutes(app: Hono<Env>, ctx: Context): void {
     if (server.kind === 'local' && (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined)) {
       throw forbidden('The local server has no connection settings');
     }
-    if (input.buildServerId != null) {
-      const builder = stores.servers.getForTeam(requireTeam(c).teamId, input.buildServerId);
-      if (builder === undefined || builder.id === server.id) throw notFound('Server');
+    for (const other of [input.buildServerId, input.standbyServerId]) {
+      if (other != null && (other === server.id || stores.servers.getForTeam(requireTeam(c).teamId, other) === undefined)) throw notFound('Server');
     }
     stores.servers.update(server.id, input);
+    if (input.standbyServerId !== undefined || input.standbyData !== undefined) ctx.failover.reconsider(server.id);
+    if (server.kind === 'local' && input.standbyServerId !== undefined) void ctx.panelStandby.tick().catch((error: unknown) => ctx.logger.warn('The standby panel could not be set up', { error: errorMessage(error) }));
     // A new name or build server must not cut what is running there.
     if (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined) await ctx.connections.invalidate(server.id);
     if (credentials !== undefined) await ctx.servers.setCredentials(server.id, credentials);

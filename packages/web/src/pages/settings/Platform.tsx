@@ -247,6 +247,7 @@ export function PlatformPage() {
             ))}
           </Select>
         </Field>
+        {form.panelBackupDestinationId === '' && <Callout>{m.platform.panelBackupHere}</Callout>}
         <p className="field__hint">
           {settings.data.panelBackup.at === null ? (
             m.platform.panelBackupNever

@@ -362,7 +362,7 @@ export class VolumeBackups {
   }
 
   /** Empty the volume and unpack `backup` into it, keeping the owners recorded in the archive. */
-  private async replace(docker: DockerClient, app: ApplicationRecord, volume: VolumeRecord, backup: VolumeBackupRecord): Promise<void> {
+  async replace(docker: DockerClient, app: ApplicationRecord, volume: VolumeRecord, backup: VolumeBackupRecord): Promise<void> {
     const source = await this.open(backup);
     if (source === null) throw new AppError('bad_request', 'The backup file is no longer on the server or in S3', { params: { reason: 'backup_missing' } });
     await this.withHelper(docker, app, volume, 'rw', async (helper) => {

@@ -28,6 +28,7 @@ Kundalik sozlamalarning deyarli hammasi panelning oʻzida (**Sozlamalar**). Bu s
 | `PLOY_DOCKER_SOCKET` | avtomatik | Lokal Docker soketi. Berilmasa: `DOCKER_HOST`, docker CLI'ning joriy konteksti, `/var/run/docker.sock`, Docker Desktop, OrbStack, Colima, Rancher Desktop |
 | `PLOY_BUILD_TIMEOUT_MINUTES` | `30` | Bitta build uchun vaqt chegarasi |
 | `PLOY_DRAIN_SECONDS` | `10` | Eski versiya trafikni yakunlashi uchun vaqt |
+| `PLOY_FAILOVER_MINUTES` | `5` | Server shuncha daqiqa javob bermasa, ilovalari zaxira serverga koʻchadi (kamida 2). `install.sh` ga ham shu nom bilan beriladi |
 | `PLOY_PROXY_IMAGE` | `caddy:2.11-alpine` | Proxy image’i |
 | `PLOY_LOG_LEVEL` | `info` (prod), `debug` (dev) | Log darajasi |
 | `PLOY_TIMEZONE` | `Asia/Tashkent` | Instansiya vaqt zonasining boshlangʻich qiymati (birinchi ishga tushishda bazaga yoziladi); keyin Sozlamalar’da oʻzgartiriladi |

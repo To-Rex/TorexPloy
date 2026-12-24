@@ -4,6 +4,20 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.18.0] - 2026-12-24
+
+### Qoʻshildi
+- **Server oʻlsa, ilovalari boshqa serverda oʻzi ishga tushadi.** Server sahifasidagi “Server ishlamay qolsa” boʻlimida zaxira serverni tanlang. Server 5 daqiqa davomida paneldan ham, zaxira serverdan ham javob bermasa, ilovalari oʻsha commit yoki arxivdan qayta joylashtiriladi. “Bazalar va disklar ham koʻchsin” yoqilsa, maʼlumot oxirgi zaxira nusxadan tiklanadi (undan keyin yozilgani yangi serverda boʻlmaydi). Bir-birini ishlatadigan ilova va baza birga koʻchadi yoki birga qoladi. Nima koʻchgani, nima qolgani va qaysi domenni qayerga yoʻnaltirish kerakligi bildirishnomada yoziladi: oʻz domeningizning DNS yozuvini oʻzingiz almashtirasiz.
+- **Panel turgan server oʻlsa, panelning oʻzi ham boshqa serverda davom etadi.** Asosiy server sahifasida zaxira serverni tanlang: u yerda panelning tayyor nusxasi turadi, har 5 daqiqada yangilanadi va asosiy mashina oʻlsa, oʻrnini oʻzi egallaydi. Eski mashina qaytsa, undagi panel oʻzini toʻxtatadi: bitta serverni ikki panel boshqarib qolmaydi. Zaxira serverda panelning kaliti ham turadi, shuning uchun faqat oʻzingizga toʻliq tegishli serverni tanlang.
+- **Redis nusxasini paneldan tiklash mumkin.** Buzilgan nusxa hech narsaga tegmay rad etiladi. Redis nusxalari ham endi haftada bir marta tiklab tekshiriladi.
+- **Panelning S3’dagi zaxirasiga yuklangan kodlar ham kiradi**, oʻz S3 manzili boʻlmagan baza va disklarning oxirgi nusxasi ham. Hammasi shifrlangan, har fayl bir marta yuboriladi. Panel boshqa mashinada tiklansa, ularni S3’dan oʻzi olib keladi.
+- Panel nusxasi faqat serverning oʻzida tursa, Sozlamalar → Veb-server boʻlimida bu haqda ogohlantirish chiqadi.
+- Haqiqiy serverlar bilan yuklama sinovi (`scripts/live/fleet.ts`, oyda bir marta GitHub’da).
+
+### Oʻzgardi
+- **Xavfsizlik.** Panel image’idagi Docker Buildx va Compose endi yangi Go va yangi kutubxonalar bilan oʻzimizda yigʻiladi: ularning rasmiy versiyalarida tuzatilgani chiqmagan maʼlum zaifliklar bor edi. Har yangilashda Alpine va Node’ning oxirgi tuzatishlari ham olinadi, ilgari yigʻish keshi eskisini qaytarar edi. Tayyor image har dushanba qayta yigʻiladi.
+- **AI’ga ketadigan matnda tasodifiy koʻrinishli uzun qiymatlar ham yashiriladi**, yonida nomi boʻlmasa ham. Commit, digest, checksum va ochiq kalitlar koʻrinib turaveradi.
+
 ## [0.17.0] - 2026-12-24
 
 ### Qoʻshildi

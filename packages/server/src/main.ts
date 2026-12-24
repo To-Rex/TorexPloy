@@ -31,6 +31,8 @@ import { PreviewManager } from './previews/manager.ts';
 import { ProxyManager } from './proxy/manager.ts';
 import { EventBus } from './realtime/bus.ts';
 import { ConnectionManager } from './servers/connections.ts';
+import { Failover } from './servers/failover.ts';
+import { PanelStandby, standBy } from './servers/standby.ts';
 import { ServerManager } from './servers/manager.ts';
 import { clearLeftSessions } from './servers/ssh.ts';
 import { ServiceManager } from './services/manager.ts';
@@ -63,6 +65,8 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   // Collaborators reference each other through the context, so it is assembled in two steps.
   const ctx = { config, logger, stores, secrets, bus, connections, proxy, stepUps: new StepUps(), startedAt: Date.now() } as Context;
   ctx.servers = new ServerManager(ctx);
+  ctx.failover = new Failover(ctx);
+  ctx.panelStandby = new PanelStandby(ctx);
   ctx.deployer = new Deployer(ctx);
   ctx.compose = new ComposeEngine(ctx);
   ctx.reconciler = new Reconciler(ctx);
@@ -93,10 +97,13 @@ function schedule(ctx: Context): Scheduler {
   scheduler.every('metrics', 15_000, () => ctx.metrics.collect(), 5_000);
   scheduler.every('alerts', 5 * minute, () => ctx.alerts.check(), 3 * minute);
   scheduler.every('servers', 30_000, () => ctx.servers.refresh());
+  scheduler.every('failover', 30_000, () => ctx.failover.tick(), 90_000);
+  scheduler.every('panel-standby', 5 * minute, () => ctx.panelStandby.tick(), minute);
+  scheduler.every('panel-alive', minute, () => ctx.panelStandby.beat());
   scheduler.every('reconcile', minute, () => ctx.reconciler.reconcileAll(), 20_000);
   scheduler.every('cron', 15_000, () => ctx.cron.tick());
   scheduler.every('backups', 30_000, () => ctx.maintenance.runBackups());
-  scheduler.every('panel-backup', 10 * minute, () => ctx.panelBackup.tick());
+  scheduler.every('panel-backup', 10 * minute, () => ctx.panelBackup.tick(), minute);
   scheduler.every('domains', 5 * minute, () => ctx.domains.sweep(), 2 * minute);
   scheduler.every('auth-prune', 10 * minute, () => ctx.maintenance.pruneAuth());
   scheduler.every('retention', 60 * minute, () => ctx.maintenance.pruneRetention(), 5 * minute);
@@ -113,11 +120,17 @@ function schedule(ctx: Context): Scheduler {
 async function start(): Promise<void> {
   // A backup unpacked by `cli.ts restore` takes the database's place before anything has opened it.
   const found = loadConfig();
+  // A second panel waits here until the first one dies.
+  await standBy(found);
   const kept = applyRestore(found.dataDir, found.databasePath);
   clearLeftSessions();
   const ctx = await createContext();
   const { config, logger, stores } = ctx;
   if (kept !== null) logger.info('The panel was restored from a backup', { previousDatabase: kept });
+
+  const replaced = await ctx.panelStandby.takeOver();
+  if (replaced !== null) ctx.failover.waitedFor(replaced.id);
+  await ctx.panelStandby.fenceAtStart();
 
   // Recovery before accepting work: interrupted deployments, runs and backups are closed out.
   ctx.deployer.recover();

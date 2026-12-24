@@ -143,6 +143,8 @@ export function auditDto(record: AuditRecord): AuditEntryDto {
   };
 }
 
+const standbyDto = (ctx: Context): ServerDto['panelStandby'] => (({ at, error }) => ({ at, error }))(ctx.panelStandby.state());
+
 export function serverDto(ctx: Context, server: ServerRecord): ServerDto {
   const usage = ctx.stores.servers.usage(server.id);
   return {
@@ -164,6 +166,9 @@ export function serverDto(ctx: Context, server: ServerRecord): ServerDto {
         : { version: server.dockerInfo.version, os: server.dockerInfo.os, arch: server.dockerInfo.arch, cpus: server.dockerInfo.cpus, memoryBytes: server.dockerInfo.memoryBytes },
     proxy: server.proxyInfo === null ? null : { running: server.proxyInfo.running, version: server.proxyInfo.version },
     buildServerId: server.buildServerId,
+    standbyServerId: server.standbyServerId,
+    standbyData: server.standbyData,
+    panelStandby: server.kind === 'local' && server.standbyServerId !== null ? standbyDto(ctx) : null,
     applicationCount: usage.applications,
     serviceCount: usage.services,
     lastSeenAt: server.lastSeenAt,

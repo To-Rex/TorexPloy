@@ -26,7 +26,7 @@ import { AnthropicProvider, toAnthropicMessages } from './providers/anthropic.ts
 import { OpenAiProvider, toWireMessages } from './providers/openai.ts';
 import { uploadedMime } from './storage.ts';
 import { classifyCommand, classifyHostWrite } from './risk.ts';
-import { HIDDEN, maskSecrets } from './secrets.ts';
+import { HIDDEN, maskSecrets, maskText } from './secrets.ts';
 import { compactJson } from './tools.ts';
 import type { ChatProvider, ChatRequest, ChatResult, PromptPart, ToolCall } from './types.ts';
 
@@ -693,6 +693,22 @@ test('stopping a reply cancels what was waiting, keeps the transcript whole, and
   const next = await h.converse(h.users.root.token, 'are you there?', run.chat);
   await next.done;
   assert.equal((await next.detail()).chat.running, false);
+});
+
+test('a value that looks random is hidden without a name beside it, and what only looks long is not', () => {
+  for (const secret of ['q7Kx2mVb9TzR4wLpN8sD', 'Zm9vYmFyMTIzNDU2Nzg5MGFiY2RlZg==', 'x9_Kd83-JqLm2PvR7tYw5nBc']) assert.equal(maskText(`the third field\n${secret}\n`), 'the third field\n[hidden]\n', secret);
+  const plain = [
+    'e60ddbc0f1a2b3c4d5e6f708192a3b4c5d6e7f80', // a commit
+    'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+    'sha512-DUmL3H5xZ7dUqkZpL0B9m4tP2sQxR8vN1yW6cJ5fK7gH3aE9bT0uI2oM4lS6dF8zX1==', // a package
+    'SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8', // a host key
+    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl',
+    'app_k3v9x2m7q1w8z5 6f1ed002-ab5a-4c2b-9d0e-7a1c2b3d4e5f',
+    'getUserByEmailAddress2 /var/lib/docker/overlay2/l/6Y5IM2XC7TSNIJZZFLJCS6I4I0 HTTP2ServerPushStreamError',
+  ].join('\n');
+  assert.equal(maskText(plain), plain);
+  const cursor = { nextCursor: 'MjAyNi0xMi0yNFQwNDo1NDoxMnxhcHBfazN2OXgy' };
+  assert.deepEqual(maskSecrets(cursor).value, cursor);
 });
 
 test('secret values stay with the person: the model gets placeholders until it asks, and asking needs a yes', async () => {

@@ -127,51 +127,12 @@ export class ServiceManager {
   async provision(serviceId: string): Promise<void> {
     if (this.busy.has(serviceId)) return;
     this.busy.add(serviceId);
-    const { stores, connections, logger } = this.ctx;
+    const { stores, logger } = this.ctx;
     let service = stores.services.get(serviceId);
     try {
       if (service === undefined) return;
       this.setStatus(service, 'provisioning');
-      const entry = catalogEntry(service.type);
-      const template = entry.container(service.version, service.credentials);
-      const docker = await connections.docker(service.serverId);
-
-      if ((await docker.inspectImage(template.image)) === null) await docker.pullImage(template.image);
-      const network = projectNetwork(service.projectId);
-      await docker.ensureNetwork(network, { [LABEL_MANAGED]: 'true', [LABEL_PROJECT]: service.projectId });
-      await docker.ensureVolume(service.volumeName, { [LABEL_MANAGED]: 'true', [LABEL_SERVICE]: service.id });
-      await docker.removeContainer(service.containerName, { force: true });
-
-      const portKey = `${service.internalPort}/tcp`;
-      const base = this.containerBase(template);
-      const containerId = await docker.createContainer(service.containerName, {
-        ...base,
-        Labels: {
-          [LABEL_MANAGED]: 'true',
-          [LABEL_ROLE]: 'service',
-          [LABEL_SERVICE]: service.id,
-          [LABEL_PROJECT]: service.projectId,
-          [LABEL_TEAM]: service.teamId,
-        },
-        ExposedPorts: { [portKey]: {} },
-        StopTimeout: 60,
-        HostConfig: {
-          ...base.HostConfig,
-          RestartPolicy: { Name: 'unless-stopped' },
-          ...(service.memoryLimitMb === null ? {} : { Memory: service.memoryLimitMb * 1024 * 1024 }),
-          ...(service.cpuLimit === null ? {} : { NanoCpus: Math.round(service.cpuLimit * 1e9) }),
-          Mounts: [{ Type: 'volume', Source: service.volumeName, Target: template.mountPath }],
-          ...(service.publicPort === null ? {} : { PortBindings: { [portKey]: [{ HostPort: String(service.publicPort) }] } }),
-          NetworkMode: network,
-        },
-        NetworkingConfig: { EndpointsConfig: { [network]: { Aliases: [service.slug] } } },
-      });
-      // Configuration the engine reads from disk (the file store's identities) goes in before the first start.
-      const seeds = new Map<string, TarEntry[]>();
-      for (const file of template.files ?? []) seeds.set(file.dir, [...(seeds.get(file.dir) ?? []), { name: file.name, content: file.content, ...(file.mode === undefined ? {} : { mode: file.mode }) }]);
-      for (const [dir, entries] of seeds) await docker.putArchive(containerId, dir, createTar(entries));
-      await docker.startContainer(service.containerName);
-      await this.waitHealthy(service);
+      await this.bringUp(service);
       service = stores.services.get(serviceId);
       if (service !== undefined) this.setStatus(service, 'running');
     } catch (error) {
@@ -185,6 +146,49 @@ export class ServiceManager {
     } finally {
       this.busy.delete(serviceId);
     }
+  }
+
+  /** The container of `service` on its server, from the image to the first healthy answer. */
+  async bringUp(service: ServiceRecord): Promise<void> {
+    const template = catalogEntry(service.type).container(service.version, service.credentials);
+    const docker = await this.ctx.connections.docker(service.serverId);
+
+    if ((await docker.inspectImage(template.image)) === null) await docker.pullImage(template.image);
+    const network = projectNetwork(service.projectId);
+    await docker.ensureNetwork(network, { [LABEL_MANAGED]: 'true', [LABEL_PROJECT]: service.projectId });
+    await docker.ensureVolume(service.volumeName, { [LABEL_MANAGED]: 'true', [LABEL_SERVICE]: service.id });
+    await docker.removeContainer(service.containerName, { force: true });
+
+    const portKey = `${service.internalPort}/tcp`;
+    const base = this.containerBase(template);
+    const containerId = await docker.createContainer(service.containerName, {
+      ...base,
+      Labels: {
+        [LABEL_MANAGED]: 'true',
+        [LABEL_ROLE]: 'service',
+        [LABEL_SERVICE]: service.id,
+        [LABEL_PROJECT]: service.projectId,
+        [LABEL_TEAM]: service.teamId,
+      },
+      ExposedPorts: { [portKey]: {} },
+      StopTimeout: 60,
+      HostConfig: {
+        ...base.HostConfig,
+        RestartPolicy: { Name: 'unless-stopped' },
+        ...(service.memoryLimitMb === null ? {} : { Memory: service.memoryLimitMb * 1024 * 1024 }),
+        ...(service.cpuLimit === null ? {} : { NanoCpus: Math.round(service.cpuLimit * 1e9) }),
+        Mounts: [{ Type: 'volume', Source: service.volumeName, Target: template.mountPath }],
+        ...(service.publicPort === null ? {} : { PortBindings: { [portKey]: [{ HostPort: String(service.publicPort) }] } }),
+        NetworkMode: network,
+      },
+      NetworkingConfig: { EndpointsConfig: { [network]: { Aliases: [service.slug] } } },
+    });
+    // Configuration the engine reads from disk (the file store's identities) goes in before the first start.
+    const seeds = new Map<string, TarEntry[]>();
+    for (const file of template.files ?? []) seeds.set(file.dir, [...(seeds.get(file.dir) ?? []), { name: file.name, content: file.content, ...(file.mode === undefined ? {} : { mode: file.mode }) }]);
+    for (const [dir, entries] of seeds) await docker.putArchive(containerId, dir, createTar(entries));
+    await docker.startContainer(service.containerName);
+    await this.waitHealthy(service);
   }
 
   private async waitHealthy(service: ServiceRecord): Promise<void> {
@@ -387,7 +391,7 @@ export class ServiceManager {
   /** Upload a backup into the container and run the engine's restore command. */
   async restore(service: ServiceRecord, backup: BackupRecord): Promise<void> {
     const spec = catalogEntry(service.type).backup;
-    if (spec === null || spec.restore === null) throw new AppError('bad_request', 'This service type does not support restore');
+    if (spec === null) throw new AppError('bad_request', 'This service type does not support restore');
     if (backup.status !== 'succeeded') throw new AppError('bad_request', 'This backup cannot be restored');
     const source = await this.openBackup(service, backup);
     if (source === null || source.size === null) throw new AppError('bad_request', 'The backup file is no longer available on the server or in S3');
@@ -425,12 +429,7 @@ export class ServiceManager {
         });
         await docker.startContainer(copy.containerName);
         await this.waitHealthy(copy);
-        // Some engines answer once while they still set themselves up and then restart: a first failure is not the verdict.
-        await this.restore(copy, backup).catch(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 15_000));
-          await this.waitHealthy(copy);
-          await this.restore(copy, backup);
-        });
+        await this.restoreFresh(copy, backup);
         const size = await this.dumpToFile(copy, again);
         if (size < backup.sizeBytes / 2) throw new Error(`only ${size} of ${backup.sizeBytes} bytes came back`);
       } finally {
@@ -450,10 +449,22 @@ export class ServiceManager {
     emit(this.ctx, service.teamId, { type: 'backup.updated', id: backupId, serviceId: service.id });
   }
 
+  /**
+   * Restore into a service that has only just been set up. Some engines answer once while they still do that and then
+   * restart: a first failure is not the verdict.
+   */
+  async restoreFresh(service: ServiceRecord, backup: BackupRecord): Promise<void> {
+    await this.restore(service, backup).catch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+      await this.waitHealthy(service);
+      await this.restore(service, backup);
+    });
+  }
+
   /** Hand a dump of `size` bytes to the container and run the engine's restore command on it (restores and imports). */
   async restoreStream(service: ServiceRecord, stream: AsyncIterable<Buffer>, size: number): Promise<void> {
     const spec = catalogEntry(service.type).backup;
-    if (spec === null || spec.restore === null) throw new AppError('bad_request', 'This service type does not support restore');
+    if (spec === null) throw new AppError('bad_request', 'This service type does not support restore');
     const docker = await this.ctx.connections.docker(service.serverId);
     const name = `ploy-restore.${spec.extension}${spec.gzip ? '.gz' : ''}`;
     const archive = tarSingleFile(name, size, stream);
@@ -463,6 +474,10 @@ export class ServiceManager {
     await docker.exec(service.containerName, ['rm', '-f', `/tmp/${name}`]).catch(() => undefined);
     if (result.exitCode !== 0) {
       throw new AppError('bad_request', `Restore failed: ${(result.stderr || result.stdout).trim().split('\n').slice(-3).join(' ')}`);
+    }
+    if (spec.restart === true) {
+      await docker.restartContainer(service.containerName, 60);
+      await this.waitHealthy(service);
     }
   }
 }

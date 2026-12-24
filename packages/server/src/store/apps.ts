@@ -598,6 +598,12 @@ export class ApplicationStore {
     this.db.run('UPDATE applications SET active_deployment_id = ?, updated_at = ? WHERE id = ?', deploymentId, nowIso(), id);
   }
 
+  /** The application belongs to another server now, where nothing of it runs yet and none of its images exist. */
+  moveTo(id: string, serverId: string): void {
+    this.db.run('UPDATE applications SET server_id = ?, active_deployment_id = NULL, updated_at = ? WHERE id = ?', serverId, nowIso(), id);
+    this.db.run('UPDATE deployments SET image_removed = 1 WHERE application_id = ?', id);
+  }
+
   setDeployKey(id: string, sealedPrivateKey: string | null, publicKey: string | null): void {
     this.db.run('UPDATE applications SET deploy_key = ?, deploy_public_key = ? WHERE id = ?', sealedPrivateKey, publicKey, id);
   }

@@ -1443,6 +1443,25 @@ CREATE TABLE moved_images (
 ) WITHOUT ROWID;
 `,
   },
+  {
+    version: 27,
+    name: 'standby-servers',
+    sql: `
+-- Where this server's applications go when it dies, and whether databases and volumes go along from their last backup.
+ALTER TABLE servers ADD COLUMN standby_server_id TEXT REFERENCES servers(id) ON DELETE SET NULL;
+ALTER TABLE servers ADD COLUMN standby_data INTEGER NOT NULL DEFAULT 0 CHECK (standby_data IN (0,1));
+
+-- What is on its way from a dead server: a panel that restarts in the middle takes it up again.
+CREATE TABLE moves (
+  id TEXT PRIMARY KEY,
+  from_server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  to_server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  services TEXT NOT NULL,
+  applications TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

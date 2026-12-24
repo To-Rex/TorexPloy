@@ -1,0 +1,96 @@
+# Buildx and Compose for the image, built from Docker's own sources with a newer Go and newer libraries than their
+# releases and Alpine's packages have: a hole in either is otherwise in the image until both have published again.
+# Raise the versions here, run it (by hand, or by pushing a branch plugins/<something>), then put the release and the
+# checksums it prints into the Dockerfile. shortcut: once Alpine's docker-cli-buildx and docker-cli-compose are clean
+# in the nightly scan, this file and the plugins stage of the Dockerfile can go.
+name: plugins
+
+on:
+  push:
+    branches: ['plugins/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GO: 1.27.5
+  BUILDX: v0.39.1
+  BUILDX_COMMIT: 334b63fe2bb0f0e89a8fd067704a0d113f57ec25
+  COMPOSE: v5.8.1
+  COMPOSE_COMMIT: 60046ef6022f64924562cb01806aaee0353ea5a1
+  NET: v0.65.0
+  OTEL: v1.48.0
+  GO_ARCHIVE: v0.3.3
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO }}
+          cache: false
+      - name: Sources, by commit
+        run: |
+          for item in "buildx $BUILDX_COMMIT" "compose $COMPOSE_COMMIT"; do
+            set -- $item
+            git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/docker/$1" "$2" && git -C "$1" checkout -q FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+          done
+      - name: Newer libraries
+        run: |
+          (cd buildx && rm -rf vendor && go get golang.org/x/net@$NET github.com/moby/go-archive@$GO_ARCHIVE && go mod tidy) & first=$!
+          (cd compose && go get golang.org/x/net@$NET go.opentelemetry.io/otel@$OTEL go.opentelemetry.io/otel/sdk@$OTEL go.opentelemetry.io/otel/trace@$OTEL && go mod tidy) & second=$!
+          wait $first && wait $second
+          git -C buildx diff --stat -- go.mod; git -C compose diff --stat -- go.mod
+      - name: Build
+        env:
+          CGO_ENABLED: 0
+          GOFLAGS: -mod=mod
+        run: |
+          mkdir out
+          for arch in amd64 arm64; do
+            (cd buildx && GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/docker/buildx/version.Version=$BUILDX -X github.com/docker/buildx/version.Revision=$BUILDX_COMMIT" -o "../out/docker-buildx-$arch" ./cmd/buildx)
+            (cd compose && GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=$COMPOSE" -o "../out/docker-compose-$arch" ./cmd)
+          done
+          ls -l out
+      - name: Tests of what the newer libraries could break
+        run: |
+          (cd buildx && GOFLAGS=-mod=mod go test ./build/... ./util/... ./bake/... 2>&1 | grep -v 'no test files' | tail -60; exit ${PIPESTATUS[0]}) & first=$!
+          (cd compose && go test ./pkg/... 2>&1 | grep -v 'no test files' | tail -60; exit ${PIPESTATUS[0]}) & second=$!
+          wait $first && wait $second
+      - name: No hole is left that has a fix
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          # Holes nobody has fixed yet are shown, but cannot be helped here.
+          for file in out/*; do echo "== $file"; "$(go env GOPATH)/bin/govulncheck" -mode binary "$file" || true; done | tee found.txt
+          grep -c '^== ' found.txt | grep -qx 4
+          ! grep -E 'Fixed in: [^N]' found.txt
+      - name: They build an image and run a stack
+        run: |
+          mkdir -p ~/.docker/cli-plugins trial
+          cp out/docker-buildx-amd64 ~/.docker/cli-plugins/docker-buildx
+          cp out/docker-compose-amd64 ~/.docker/cli-plugins/docker-compose
+          chmod 755 ~/.docker/cli-plugins/*
+          docker buildx version | grep "$BUILDX"
+          docker compose version | grep "$COMPOSE"
+          printf 'FROM alpine:3.23\nRUN echo built > /page\nCMD ["sh", "-c", "cat /page; sleep 60"]\n' > trial/Dockerfile
+          printf 'services:\n  page:\n    build: .\n    healthcheck: {test: [CMD, test, -f, /page], interval: 1s}\n' > trial/compose.yaml
+          docker buildx create --name trial --driver docker-container --use
+          docker buildx build --load -t trial:1 trial && docker run --rm trial:1 cat /page | grep built
+          docker compose -f trial/compose.yaml up -d --wait && docker compose -f trial/compose.yaml logs | grep built
+          docker compose -f trial/compose.yaml down
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out && sha256sum * | tee checksums.txt
+          tag="plugins-${BUILDX#v}-${COMPOSE#v}-$GITHUB_RUN_NUMBER"
+          {
+            echo "Docker Buildx $BUILDX ($BUILDX_COMMIT) and Docker Compose $COMPOSE ($COMPOSE_COMMIT), built by .github/workflows/plugins.yml with Go $GO, golang.org/x/net $NET, go-archive $GO_ARCHIVE and OpenTelemetry $OTEL."
+            echo
+            echo 'Both are Apache-2.0, © Docker and their contributors. These builds are for the TorexPloy image, not for use on their own.'
+          } > ../notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "$tag" --notes-file ../notes.md ./*

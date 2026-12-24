@@ -15,6 +15,13 @@ export interface MessageTexts {
   backupFailed: string;
   serverOffline: string;
   serverRecovered: string;
+  panelTookOver: string;
+  panelTookOverHint: string;
+  serverMoved: string;
+  serverNotMoved: string;
+  movedFromBackup: string;
+  movedNot: string;
+  movedDns: string;
   diskFull: string;
   diskFilling: string;
   diskHint: string;
@@ -38,6 +45,13 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     backupFailed: '❌ {service}: zaxira nusxa olinmadi',
     serverOffline: '🔌 {server} serveri bilan aloqa uzildi',
     serverRecovered: '✅ {server} serveri yana aloqada',
+    panelTookOver: '🛟 Panel turgan {server} serveri ishlamay qoldi, panel endi {target} serverida ishlayapti',
+    panelTookOverHint: 'Yangi manzil: {url}. Panel domenini DNS’da {ip} manziliga yoʻnaltiring.',
+    serverMoved: '🚚 {server} serveri ishlamay qoldi, {target} serveriga koʻchirildi: {names}',
+    serverNotMoved: '⚠️ {server} serveri ishlamay qoldi, hech narsa koʻchirilmadi',
+    movedFromBackup: 'Maʼlumoti oxirgi zaxira nusxadan, undan keyingi oʻzgarishlar yoʻq: {names}',
+    movedNot: 'Koʻchirilmadi (diski yoki bazasining zaxira nusxasi yoʻq yoki tiklash yoqilmagan): {names}',
+    movedDns: 'DNS’da bu domenlarni {ip} manziliga yoʻnaltiring: {hosts}',
     diskFull: '💽 {server}: disk {percent}% toʻldi, {free} GB qoldi',
     diskFilling: '📈 {server}: disk shu surʼatda taxminan {days} kunda toʻladi (hozir {percent}%)',
     diskHint: 'Ishlatilmayotgan image va build keshini server sahifasidagi “Tozalash” oʻchiradi.',
@@ -72,6 +86,13 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     backupFailed: '❌ {service}: резервная копия не создана',
     serverOffline: '🔌 Сервер {server} перестал отвечать',
     serverRecovered: '✅ Сервер {server} снова на связи',
+    panelTookOver: '🛟 Сервер панели {server} вышел из строя, панель теперь работает на {target}',
+    panelTookOverHint: 'Новый адрес: {url}. Направьте домен панели в DNS на {ip}.',
+    serverMoved: '🚚 Сервер {server} вышел из строя, на {target} перенесены: {names}',
+    serverNotMoved: '⚠️ Сервер {server} вышел из строя, ничего не перенесено',
+    movedFromBackup: 'Данные из последней резервной копии, более поздних изменений нет: {names}',
+    movedNot: 'Не перенесены (у диска или базы нет резервной копии либо восстановление не включено): {names}',
+    movedDns: 'Направьте в DNS эти домены на {ip}: {hosts}',
     diskFull: '💽 {server}: диск заполнен на {percent}%, осталось {free} ГБ',
     diskFilling: '📈 {server}: при таком темпе диск заполнится примерно через {days} дн. (сейчас {percent}%)',
     diskHint: 'Неиспользуемые образы и кэш сборки удаляет «Очистить» на странице сервера.',
@@ -106,6 +127,13 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     backupFailed: '❌ {service}: backup failed',
     serverOffline: '🔌 Server {server} stopped responding',
     serverRecovered: '✅ Server {server} is back',
+    panelTookOver: '🛟 The panel’s server {server} is down, the panel now runs on {target}',
+    panelTookOverHint: 'New address: {url}. Point the panel’s domain to {ip} in DNS.',
+    serverMoved: '🚚 Server {server} is down, moved to {target}: {names}',
+    serverNotMoved: '⚠️ Server {server} is down and nothing could be moved',
+    movedFromBackup: 'Data is from the last backup, changes made after it are missing: {names}',
+    movedNot: 'Not moved (a volume or database has no backup, or restoring is off): {names}',
+    movedDns: 'Point these domains to {ip} in DNS: {hosts}',
     diskFull: '💽 {server}: the disk is {percent}% full, {free} GB left',
     diskFilling: '📈 {server}: at this pace the disk will be full in about {days} days (now {percent}%)',
     diskHint: '“Clean up” on the server’s page removes unused images and build cache.',

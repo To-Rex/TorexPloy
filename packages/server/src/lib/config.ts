@@ -37,6 +37,8 @@ export interface AppConfig {
   buildTimeoutMs: number;
   /** How long old containers keep serving in-flight requests after traffic moves to a new deployment. */
   drainMs: number;
+  /** How long a server must be silent before its applications move to its standby server. */
+  failoverAfterMs: number;
   /** Where the host's `/proc` is visible (the container sees host CPU/memory through it). */
   hostProc: string;
   /** IANA time zone handed to template apps that need one. */
@@ -270,6 +272,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     proxyImage: str(env, 'PLOY_PROXY_IMAGE') ?? 'caddy:2.11-alpine',
     buildTimeoutMs: int(env, 'PLOY_BUILD_TIMEOUT_MINUTES', 30, 1, 360) * 60_000,
     drainMs: int(env, 'PLOY_DRAIN_SECONDS', 10, 0, 600) * 1000,
+    failoverAfterMs: int(env, 'PLOY_FAILOVER_MINUTES', 5, 2, 1_440) * 60_000,
     hostProc: str(env, 'PLOY_HOST_PROC') ?? '/proc',
     timezone: str(env, 'PLOY_TIMEZONE') ?? 'Asia/Tashkent',
     version: readVersion(),

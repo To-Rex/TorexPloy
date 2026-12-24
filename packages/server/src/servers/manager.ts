@@ -174,6 +174,7 @@ export class ServerManager {
       await connections.invalidate(server.id);
       const docker = await connections.docker(server.id);
       const version = await docker.negotiate();
+      await this.ctx.panelStandby.fence(docker);
       const info = await docker.info();
       stores.servers.setDockerInfo(server.id, {
         version: version.Version,
@@ -276,7 +277,9 @@ export class ServerManager {
       if (server.status === 'error' && server.hostKey === null && server.kind === 'ssh') return;
       let alive = false;
       try {
-        alive = await (await this.ctx.connections.docker(server.id)).ping();
+        const docker = await this.ctx.connections.docker(server.id);
+        alive = await docker.ping();
+        if (alive) await this.ctx.panelStandby.fence(docker).catch((error: unknown) => this.ctx.logger.warn('Could not look for another panel', { serverId: server.id, error: errorMessage(error) }));
       } catch {
         alive = false;
       }
@@ -321,6 +324,8 @@ export class ServerManager {
       throw new AppError('conflict', 'Move or delete the applications and databases on this server first', { params: { reason: 'in_use' } });
     }
     if (server.kind === 'local') throw new AppError('bad_request', 'The control-plane host cannot be removed');
+    // With the server goes the way to clean up there; one that is dead must still be removable.
+    await this.ctx.panelStandby.leave(server.id).catch((error: unknown) => this.ctx.logger.warn('The standby panel is still on the server', { serverId: server.id, error: errorMessage(error) }));
     await this.ctx.connections.invalidate(server.id);
     this.ctx.stores.servers.delete(server.id);
   }

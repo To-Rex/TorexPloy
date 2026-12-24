@@ -4,7 +4,7 @@
 import type { ServerKind, ServerStatus } from '@ploy/shared';
 import type { Database } from '../db/database.ts';
 import { newId, nowIso } from '../lib/ids.ts';
-import { json, num, numOrNull, str, strOrNull, type Row } from './util.ts';
+import { bool, int01, json, num, numOrNull, str, strOrNull, type Row } from './util.ts';
 
 export interface DockerInfo {
   version: string;
@@ -42,9 +42,22 @@ export interface ServerRecord {
   proxyInfo: ProxyInfo | null;
   /** The server that builds images for this one; null when it builds them itself. */
   buildServerId: string | null;
+  /** The server that takes over when this one dies; null leaves everything where it is. */
+  standbyServerId: string | null;
+  /** Whether databases and volumes go along, from their last backup. */
+  standbyData: boolean;
   lastSeenAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** What moves together from a dead server to the one that takes over: applications and the services they use. */
+export interface MoveRecord {
+  id: string;
+  fromServerId: string;
+  toServerId: string;
+  services: string[];
+  applications: string[];
 }
 
 /** An image a server received from its build server. */
@@ -78,6 +91,8 @@ function mapServer(row: Row): ServerRecord {
     dockerInfo: json<DockerInfo | null>(row.docker_info, null),
     proxyInfo: json<ProxyInfo | null>(row.proxy_info, null),
     buildServerId: strOrNull(row.build_server_id),
+    standbyServerId: strOrNull(row.standby_server_id),
+    standbyData: bool(row.standby_data),
     lastSeenAt: strOrNull(row.last_seen_at),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -168,7 +183,7 @@ export class ServerStore {
     return this.db.all('SELECT * FROM servers ORDER BY created_at').map(mapServer);
   }
 
-  update(id: string, patch: { name?: string; host?: string; port?: number; username?: string; buildServerId?: string | null }): void {
+  update(id: string, patch: { name?: string; host?: string; port?: number; username?: string; buildServerId?: string | null; standbyServerId?: string | null; standbyData?: boolean }): void {
     const current = this.get(id);
     if (current === undefined) return;
     const connectionChanged =
@@ -176,12 +191,14 @@ export class ServerStore {
       (patch.port !== undefined && patch.port !== current.port) ||
       (patch.username !== undefined && patch.username !== current.username);
     this.db.run(
-      `UPDATE servers SET build_server_id = ?, name = ?, host = ?, port = ?, username = ?, updated_at = ?,
+      `UPDATE servers SET build_server_id = ?, standby_server_id = ?, standby_data = ?, name = ?, host = ?, port = ?, username = ?, updated_at = ?,
               host_key = CASE WHEN ? THEN NULL ELSE host_key END,
               host_key_fingerprint = CASE WHEN ? THEN NULL ELSE host_key_fingerprint END,
               status = CASE WHEN ? THEN 'pending' ELSE status END
         WHERE id = ?`,
       patch.buildServerId === undefined ? current.buildServerId : patch.buildServerId,
+      patch.standbyServerId === undefined ? current.standbyServerId : patch.standbyServerId,
+      int01(patch.standbyData ?? current.standbyData),
       patch.name ?? current.name,
       patch.host ?? current.host,
       patch.port ?? current.port,
@@ -205,6 +222,41 @@ export class ServerStore {
       nowIso(),
       id,
     );
+  }
+
+  /** The panel stands on `here` now, and the server it stood on is one reached over SSH, which it cannot be yet. */
+  swapLocal(old: string, here: string, access: { host: string | null; sealedPrivateKey: string; publicKey: string }): void {
+    const now = nowIso();
+    this.db.run(
+      `UPDATE servers SET kind = 'ssh', team_id = (SELECT team_id FROM servers WHERE id = ?), host = ?, port = 22, username = 'root', ssh_private_key = ?, ssh_public_key = ?, host_key = NULL, host_key_fingerprint = NULL,
+              status = 'offline', status_message = 'The server stopped responding', status_reason = 'not_responding', last_seen_at = COALESCE(last_seen_at, ?), updated_at = ? WHERE id = ?`,
+      here, access.host, access.sealedPrivateKey, access.publicKey, now, now, old,
+    );
+    this.db.run(
+      `UPDATE servers SET kind = 'local', team_id = NULL, host = NULL, port = NULL, username = NULL, ssh_private_key = NULL, ssh_public_key = NULL, host_key = NULL, host_key_fingerprint = NULL,
+              standby_server_id = NULL, updated_at = ? WHERE id = ?`,
+      now, here,
+    );
+  }
+
+  // --------------------------------------------------- moves away from a dead server
+
+  moves(): MoveRecord[] {
+    return this.db.all('SELECT * FROM moves ORDER BY rowid').map((row) => ({
+      id: str(row.id),
+      fromServerId: str(row.from_server_id),
+      toServerId: str(row.to_server_id),
+      services: json<string[]>(row.services, []),
+      applications: json<string[]>(row.applications, []),
+    }));
+  }
+
+  addMove(move: Omit<MoveRecord, 'id'>): void {
+    this.db.run('INSERT INTO moves (id, from_server_id, to_server_id, services, applications, created_at) VALUES (?, ?, ?, ?, ?, ?)', newId('mov'), move.fromServerId, move.toServerId, JSON.stringify(move.services), JSON.stringify(move.applications), nowIso());
+  }
+
+  endMove(id: string): void {
+    this.db.run('DELETE FROM moves WHERE id = ?', id);
   }
 
   // --------------------------------------------------- images from a build server

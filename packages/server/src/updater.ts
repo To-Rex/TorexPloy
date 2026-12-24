@@ -14,7 +14,7 @@
  * in its environment and on the Docker socket. Output goes to stdout, where
  * the panel reads it back if the run fails.
  */
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DockerClient, type ContainerInspect } from './docker/client.ts';
@@ -128,6 +128,10 @@ async function buildFromSource(env: UpdaterEnv): Promise<string> {
     head = await run('git', ['-C', dir, 'rev-parse', 'HEAD'], { env: git });
     if (!head.startsWith(env.commit)) throw new Error(`Checked out ${head.slice(0, 7)} but ${env.commit.slice(0, 7)} was requested`);
   }
+  // The base image may have been fixed since this server last fetched it. Without a connection to the registry the one here does.
+  const base = /^FROM (node:\S+)/m.exec(readFileSync(join(dir, 'Dockerfile'), 'utf8'))?.[1];
+  const docker = { DOCKER_HOST: `unix://${env.socket}`, DOCKER_BUILDKIT: '1' };
+  if (base !== undefined) await run('docker', ['pull', '--quiet', base], { env: docker, timeoutMs: 10 * 60_000 }).catch((error: unknown) => log(`Could not refresh ${base}: ${errorMessage(error)}`));
   log(`Building ${env.tag} from ${env.repository}@${head.slice(0, 7)}`);
   progress('build', stagePercent('build', 0), `Building ${env.tag}`);
   await run(
@@ -146,10 +150,12 @@ async function buildFromSource(env: UpdaterEnv): Promise<string> {
       `PLOY_COMMIT=${head}`,
       '--build-arg',
       `PLOY_BUILT_AT=${new Date().toISOString()}`,
+      '--build-arg',
+      `PLOY_PACKAGES_AS_OF=${new Date().toISOString().slice(0, 10)}`,
       dir,
     ],
     {
-      env: { DOCKER_HOST: `unix://${env.socket}`, DOCKER_BUILDKIT: '1' },
+      env: docker,
       timeoutMs: BUILD_TIMEOUT_MS,
       // BuildKit numbers its steps (`#12 [stage 3/9] RUN …`): each one moves the bar within the build stage.
       onLine: (line) => {
