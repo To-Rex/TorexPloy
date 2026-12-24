@@ -20,11 +20,11 @@ ARG RAILPACK_SHA256_ARM64=0b78b33ae8c3331a8442a0956959dea3b5febda0de1525d8c088c7
 ARG PACK_SHA256_AMD64=bfe7d0d2db7516eb1dd3d17a001746cd11e5ac2263f097ca43987fe32f69ed30
 ARG PACK_SHA256_ARM64=a8748679a55805b80571da062e4743aec09b4ddcc91239be39298a8062d25fe4
 # Docker's buildx and compose, built by .github/workflows/plugins.yml with libraries newer than their own releases have.
-ARG PLUGINS_RELEASE=plugins-0.39.1-5.8.1-2
-ARG BUILDX_SHA256_AMD64=77fe4035472ee2bd22c8d1c41db5792222ed07727573c074f91d3ce9a33bf27e
-ARG BUILDX_SHA256_ARM64=a0392209a4d720fddc7e825fe54d5adfd47069c06ab18de482650e36602d1315
-ARG COMPOSE_SHA256_AMD64=d85ff10743bb7b54566b67f3c509d771037cfb13d77e6d003fcf965e8ddde3d4
-ARG COMPOSE_SHA256_ARM64=6baa5c4a59300c57089760d45295734c8d7bf97c54c9d2e5cbb238a363990963
+ARG PLUGINS_RELEASE=plugins-0.39.1-5.8.1-3
+ARG BUILDX_SHA256_AMD64=63ee95d263db1c44ba42eca3acc535885b155b1d91b30d10c689272622194e6b
+ARG BUILDX_SHA256_ARM64=65971d3fdb5984d0c4b7e83e5313fe15eb09ed67244dad1bf1ae4f8edc2bb378
+ARG COMPOSE_SHA256_AMD64=3c8c9800fb1bdba7b1bcc5485ed0dd44eee31e4e0d4ffbdd9b3c565649d3a13d
+ARG COMPOSE_SHA256_ARM64=9dc3ef9ff8ca6040220ca7717bb8cf43cbb68fe10e6f9ad9a9b2ea2ebf6829ed
 # Build identity: the git commit and time this image was made from. The panel compares the commit with the
 # tracked branch to offer updates; empty for an ad-hoc build (then any published commit counts as newer).
 ARG PLOY_COMMIT=

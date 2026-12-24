@@ -4,6 +4,11 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.18.1] - 2026-12-24
+
+### Tuzatildi
+- Panel image’idagi Buildx va Compose oʻz versiya raqamini toʻgʻri koʻrsatadi. Ilgari xavfsizlik skaneri Compose 5.8.1 ni 5.0.0 deb oʻqib, unda yoʻq zaiflik haqida ogohlantirar edi.
+
 ## [0.18.0] - 2026-12-24
 
 ### Qoʻshildi

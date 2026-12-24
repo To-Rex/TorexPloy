@@ -34,10 +34,11 @@ jobs:
           cache: false
       - name: Sources, by commit
         run: |
-          for item in "buildx $BUILDX_COMMIT" "compose $COMPOSE_COMMIT"; do
+          for item in "buildx $BUILDX_COMMIT $BUILDX" "compose $COMPOSE_COMMIT $COMPOSE"; do
             set -- $item
             git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/docker/$1" "$2" && git -C "$1" checkout -q FETCH_HEAD
             test "$(git -C "$1" rev-parse HEAD)" = "$2"
+            git -C "$1" tag "$3" # Go writes it into the binary, and scanners take the version from there
           done
       - name: Newer libraries
         run: |
@@ -56,6 +57,8 @@ jobs:
             (cd compose && GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=$COMPOSE" -o "../out/docker-compose-$arch" ./cmd)
           done
           ls -l out
+          go version -m out/docker-buildx-amd64 | grep -P "\tmod\t.*\t$BUILDX"
+          go version -m out/docker-compose-amd64 | grep -P "\tmod\t.*\t$COMPOSE"
       - name: Tests of what the newer libraries could break
         run: |
           (cd buildx && GOFLAGS=-mod=mod go test ./build/... ./util/... ./bake/... 2>&1 | grep -v 'no test files' | tail -60; exit ${PIPESTATUS[0]}) & first=$!
