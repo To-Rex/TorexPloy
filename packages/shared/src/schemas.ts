@@ -710,6 +710,8 @@ export const updateServiceSchema = z
     backupRetention: z.int().min(1).max(365),
     /** S3 destination that receives a copy of every backup; null keeps them on the server only. */
     backupDestinationId: z.string().min(1).max(64).nullable(),
+    /** PostgreSQL: a second copy follows the database on the standby server of its server. */
+    liveCopy: z.boolean(),
   })
   .partial();
 export type UpdateServiceInput = z.infer<typeof updateServiceSchema>;

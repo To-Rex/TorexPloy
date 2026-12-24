@@ -680,6 +680,10 @@ export const guide: GuideContent = {
                   text: 'PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse we MinIO üçin. Nusga sanawda göwrümi we wagty bilen peýda bolýar; ony **ýükläp almak** ýa-da **dikeltmek** bolýar.',
                 },
                 {
+                  title: 'Maglumatlar bazasy → Ätiýaçlyk nusgalary → Janly nusga',
+                  text: 'Diňe PostgreSQL üçin. Baza ätiýaçlyk serwerde (serweriň sahypasyndaky **Serwer işden çyksa** bölüminde saýlanýar) üznüksiz gaýtalanýar. Serwer işden çyksa, baza şol nusgada dowam edýär, iň köp soňky sekuntlar ýitýär. Ätiýaçlyk nusgalary barybir gerek: ýalňyşlyk bilen pozulan maglumat janly nusgadan hem pozulýar.',
+                },
+                {
                   title: 'Awtomatik meýilnama',
                   text: 'Cron aňlatmasy (serweriň sagat guşagynda) we saklanjak nusgalaryň sany (1–365): köneleri öz-özünden pozulýar.',
                 },

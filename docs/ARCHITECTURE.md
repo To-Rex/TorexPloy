@@ -879,6 +879,28 @@ olmaydi. Oʻzining belgisini koʻrgan panel `retired.json` yozadi, yangi panelni
 Ochiq cheklov: ikkala mashina ham tirik, lekin bir-birini koʻrmasa (tarmoq boʻlinishi), aloqa tiklanguncha ikkala
 panel ham ishlaydi.
 
+### 7.2.3 PostgreSQL’ning jonli nusxasi
+
+`services/live-copy.ts`, har 15 soniyada, `services.live_copy` yoqilgan bazalar uchun (jadval `live_copies`, migratsiya
+29). Bu PostgreSQL’ning oʻz oqimli replikatsiyasi. Nusxa bazaning serveriga tanlangan zaxira serverda turadi.
+
+- **Yoʻl** (`Relay`): asl konteynerdagi `nc` ↔ panel ↔ nusxa konteyneridagi `nc -l`, ikkalasi `docker exec` orqali.
+  Rasmiy image oʻz ichidan kelgan replikatsiyaga ruxsat beradi, shuning uchun asl bazaga restart ham, ochiq port ham
+  kerak emas. Nusxa konteynerida tarmoq yoʻq (`NetworkMode: none`).
+- **Birinchi nusxa:** slot (`ploy_live_copy`) ochiladi, `pg_basebackup` yordamchi konteynerda ishlaydi, soʻng
+  `ploy-live-<id>` ergashadi. Nusxaga xos sozlamalar buyruq qatorida turadi, konfiguratsiya fayllari esa asl
+  bazaniki: oʻzgarsa, qayta yuboriladi. `hot_standby` oʻchiq, aks holda aslida `max_connections` oshirilsa nusxa toʻxtardi.
+- **Disk toʻlmasligi:** `max_slot_wal_keep_size` cheklanmagan boʻlsa, boʻsh diskning choragiga qoʻyiladi. Slot
+  yoʻqolsa (`wal_status = lost`), nusxa boshidan olinadi.
+- **Nusxa qachon oʻchiriladi:** faqat egasi oʻchirsa yoki ishlab turgan baza aynan oʻsha baza boʻlsa
+  (`system_identifier` bir xil). Serveri `ready` boʻlmagan bazaning nusxasiga umuman tegilmaydi: falokatdan keyin u
+  yagona maʼlumot boʻlishi mumkin.
+- **Koʻchishda** (7.2.1): server oʻlishidan oldingi 10 daqiqa ichida yetib olgan nusxa `pg_ctl promote` bilan mustaqil
+  bazaga aylanadi va servis konteyneri shu volume’da ishga tushadi. Bunga “Bazalar va disklar ham koʻchsin” ruxsati
+  kerak emas. Eskiroq nusxa va zaxiradan yangirogʻi olinadi, uchinchi urinish zaxirani oladi.
+
+Replikatsiya asinxron: tasdiqlangan, lekin hali yuborilmagan oxirgi yozuvlar yoʻqolishi mumkin.
+
 ### 7.3 Xato sabablari va lokalizatsiya
 
 Server, deploy va servis xatolari ikki shaklda saqlanadi: barqaror **sabab kodi** (`status_reason`, `error_code`;
@@ -895,8 +917,9 @@ diagnostika esa yoʻqolmaydi.
   panel egallaydi (7.2.2), oxirgi 5 daqiqadagi oʻzgarishlar yoʻqolishi mumkin. Tanlanmasa, nusxadan tiklash bor (7.2).
   Shu vaqt ichida deploy va cron ishlamaydi.
 - **Koʻchish uzilishsiz emas.** Nusxalar (`replicas`) bitta serverda turadi. Server oʻlsa, ilovalar bir necha daqiqadan
-  keyin zaxira serverda ishga tushadi (7.2.1), bazalar oxirgi nusxa holatida. Cloudflare ulanmagan boʻlsa, oʻz
-  domenlarining DNS yozuvini egasi almashtiradi. Uzilishsiz baza kerak boʻlsa, replikatsiyali tashqi baza ishlating.
+  keyin zaxira serverda ishga tushadi (7.2.1), bazalar oxirgi nusxa holatida, jonli nusxali PostgreSQL esa
+  oxirgi soniyalar holatida (7.2.3). Cloudflare ulanmagan boʻlsa, oʻz domenlarining DNS yozuvini egasi almashtiradi.
+  Bir soniya ham toʻxtamaydigan baza kerak boʻlsa, boshqariladigan tashqi baza ishlating.
 - **Docker soketi serverdagi root huquqi demakdir.** Panelni egallagan odam unga ulangan barcha serverlarni egallaydi.
   Bu shunday panellarning hammasiga xos, kamaytirish yoʻllari: panelni ilovalarsiz alohida kichik serverga qoʻying,
   ilovalarni SSH serverlarda ishlating, 2FA yoki passkey yoqing, panelga faqat HTTPS domen orqali kiring.

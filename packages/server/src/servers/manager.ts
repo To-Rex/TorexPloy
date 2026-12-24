@@ -326,6 +326,7 @@ export class ServerManager {
     if (server.kind === 'local') throw new AppError('bad_request', 'The control-plane host cannot be removed');
     // With the server goes the way to clean up there; one that is dead must still be removable.
     await this.ctx.panelStandby.leave(server.id).catch((error: unknown) => this.ctx.logger.warn('The standby panel is still on the server', { serverId: server.id, error: errorMessage(error) }));
+    await this.ctx.liveCopies.leave(server.id).catch((error: unknown) => this.ctx.logger.warn('Live copies are still on the server', { serverId: server.id, error: errorMessage(error) }));
     await this.ctx.connections.invalidate(server.id);
     this.ctx.stores.servers.delete(server.id);
   }

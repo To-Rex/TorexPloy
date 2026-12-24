@@ -337,6 +337,17 @@ test('POST /api/projects/:id/services takes hand-chosen credentials, a public po
     assert.deepEqual(catalog.body.find((entry) => entry.type === 'redis')?.credentialFields, ['password']);
     // Provisioning fails fast against the fake daemon; let it settle before the database closes.
     for (let i = 0; i < 300 && stores.db.all("SELECT 1 FROM services WHERE status = 'provisioning'").length > 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // A live copy is for PostgreSQL, and needs a second server.
+    const liveCopy = (id: string, on: boolean) => h.call<ServiceDto & ApiErrorBody>(h.tokens.developer, 'PATCH', `/api/services/${id}`, { liveCopy: on });
+    assert.equal((await liveCopy(made.body.id, true)).status, 400);
+    assert.equal((await liveCopy(partial.body.id, true)).status, 400);
+    const spare = stores.servers.createSsh({ teamId: h.teamA.id, name: 'spare', host: '203.0.113.9', port: 22, username: 'root', sealedPrivateKey: 'x', publicKey: 'x', hostKey: null });
+    stores.servers.update(h.local.id, { standbyServerId: spare.id });
+    const kept = await liveCopy(partial.body.id, true);
+    assert.deepEqual([kept.status, kept.body.liveCopy, kept.body.liveCopyState?.server?.name], [200, true, 'spare']);
+    assert.equal((await liveCopy(partial.body.id, false)).body.liveCopyState?.status, 'off');
+    assert.equal(made.body.liveCopyState, null);
   } finally {
     await h.close();
   }

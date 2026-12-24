@@ -361,6 +361,7 @@ export const guide: GuideContent = {
               type: "steps",
               items: [
                 { title: "Database → Backups → Create backup", text: "For PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse and MinIO. The backup appears with its size and time; it can be **downloaded** or **restored**." },
+                { title: "Database → Backups → Live copy", text: "For PostgreSQL only. The database is repeated without pause on the standby server (chosen under **If this server dies** on the server page). If the server dies, the database continues on that copy and at most the last seconds are lost. Backups are still needed: data deleted by mistake is deleted from the live copy too." },
                 { title: "Schedule", text: "A cron expression (in the server’s zone) and how many to keep (1–365): older ones are removed by themselves." },
                 { title: "External destination", text: "In [Settings → S3 destinations](/settings/storage) add AWS S3, Cloudflare R2, MinIO… or pick the project’s **File store** — every backup is sent there as well." },
               ],

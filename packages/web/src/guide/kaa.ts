@@ -680,6 +680,10 @@ export const guide: GuideContent = {
                   text: 'PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse hám MinIO ushın. Nusqa dizimde kólemi hám waqtı menen shıǵadı; onı **júklep alıw** yamasa **tiklew** múmkin.',
                 },
                 {
+                  title: 'Baza → Rezerv nusqalar → Janlı nusqa',
+                  text: 'Tek PostgreSQL ushın. Baza rezerv serverde (server betindegi **Server isten shıqsa** bóliminde tańlanadı) úzliksiz qaytalanadı. Server isten shıqsa, baza sol nusqada dawam etedi, kóbi menen aqırǵı sekundlar joǵaladı. Rezerv nusqalar báribir kerek: qátelesip óshirilgen maǵlıwmat janlı nusqadan da óshedi.',
+                },
+                {
                   title: 'Avtomat keste',
                   text: 'Cron ańlatpası (server waqıt zonası boyınsha) hám saqlanatuǵın nusqalar sanı (1–365): eskileri óz-ózinen óshiriledi.',
                 },

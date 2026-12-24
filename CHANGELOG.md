@@ -4,6 +4,15 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.20.0] - 2026-12-24
+
+### Qoʻshildi
+- **PostgreSQL’ning jonli nusxasi: server oʻlsa, soatlar emas, soniyalar yoʻqoladi.** Bazaning “Zaxira nusxalar” sahifasida “Jonli nusxa”ni yoqing. Baza zaxira serverda uzluksiz takrorlanib turadi va server oʻlsa, shu nusxada davom etadi.
+  - Asl baza qayta ishga tushirilmaydi, tarmoqqa port ochilmaydi, qoʻshimcha sozlama kerak emas. Panel turgan server oʻlganda ham ishlaydi.
+  - Aloqa uzilsa yoki panel qayta ishga tushsa, nusxa qolgan joyidan davom etadi. 15 daqiqadan uzoq ortda qolsa, bildirishnoma keladi.
+  - Nusxa eskirgan yoki ishga tushmasa, baza oxirgi zaxira nusxadan tiklanadi (bunga ruxsat berilgan boʻlsa).
+  - Kerak boʻladi: zaxira serverda baza hajmicha boʻsh joy va ikkala serverda bir xil protsessor turi. Jonli nusxa oʻchirilgan maʼlumotni qaytarmaydi, shuning uchun zaxira jadvalini ham qoldiring.
+
 ## [0.19.0] - 2026-12-24
 
 ### Qoʻshildi

@@ -622,6 +622,8 @@ export interface ServiceRecord {
   backupSchedule: string | null;
   backupRetention: number;
   backupDestinationId: string | null;
+  /** Whether a second copy follows it on the standby server of its server. */
+  liveCopy: boolean;
   containerName: string;
   volumeName: string;
   createdAt: string;
@@ -658,6 +660,7 @@ export class ServiceStore {
       backupSchedule: strOrNull(row.backup_schedule),
       backupRetention: num(row.backup_retention),
       backupDestinationId: strOrNull(row.backup_destination_id),
+      liveCopy: bool(row.live_copy),
       containerName: str(row.container_name),
       volumeName: str(row.volume_name),
       createdAt: str(row.created_at),
@@ -740,12 +743,12 @@ export class ServiceStore {
 
   update(
     id: string,
-    patch: Partial<Pick<ServiceRecord, 'name' | 'publicPort' | 'cpuLimit' | 'memoryLimitMb' | 'backupSchedule' | 'backupRetention' | 'backupDestinationId'>>,
+    patch: Partial<Pick<ServiceRecord, 'name' | 'publicPort' | 'cpuLimit' | 'memoryLimitMb' | 'backupSchedule' | 'backupRetention' | 'backupDestinationId' | 'liveCopy'>>,
   ): ServiceRecord {
     const current = this.get(id)!;
     const pick = <K extends keyof typeof patch>(key: K): ServiceRecord[K] => (patch[key] === undefined ? current[key] : (patch[key] as ServiceRecord[K]));
     this.db.run(
-      `UPDATE services SET name = ?, public_port = ?, cpu_limit = ?, memory_limit_mb = ?, backup_schedule = ?, backup_retention = ?, backup_destination_id = ?, updated_at = ?
+      `UPDATE services SET name = ?, public_port = ?, cpu_limit = ?, memory_limit_mb = ?, backup_schedule = ?, backup_retention = ?, backup_destination_id = ?, live_copy = ?, updated_at = ?
         WHERE id = ?`,
       pick('name'),
       pick('publicPort'),
@@ -754,6 +757,7 @@ export class ServiceStore {
       pick('backupSchedule'),
       pick('backupRetention'),
       pick('backupDestinationId'),
+      int01(pick('liveCopy')),
       nowIso(),
       id,
     );

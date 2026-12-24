@@ -510,6 +510,8 @@ export function serviceDto(ctx: Context, service: ServiceRecord): ServiceDto {
     backupSchedule: service.backupSchedule,
     backupRetention: service.backupRetention,
     backupDestinationId: service.backupDestinationId,
+    liveCopy: service.liveCopy,
+    liveCopyState: ctx.liveCopies.describe(service),
     linkedApplications: linked,
     createdAt: service.createdAt,
     updatedAt: service.updatedAt,

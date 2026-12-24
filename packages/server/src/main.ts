@@ -36,6 +36,7 @@ import { Failover } from './servers/failover.ts';
 import { PanelStandby, standBy } from './servers/standby.ts';
 import { ServerManager } from './servers/manager.ts';
 import { clearLeftSessions } from './servers/ssh.ts';
+import { LiveCopies } from './services/live-copy.ts';
 import { ServiceManager } from './services/manager.ts';
 import { StorageManager } from './storage/manager.ts';
 import { TransferManager } from './transfer/manager.ts';
@@ -72,6 +73,7 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   ctx.compose = new ComposeEngine(ctx);
   ctx.reconciler = new Reconciler(ctx);
   ctx.services = new ServiceManager(ctx);
+  ctx.liveCopies = new LiveCopies(ctx);
   ctx.storage = new StorageManager(ctx);
   ctx.github = new GithubApp(ctx);
   ctx.gitProviders = new GitProviders(ctx);
@@ -99,6 +101,7 @@ function schedule(ctx: Context): Scheduler {
   scheduler.every('metrics', 15_000, () => ctx.metrics.collect(), 5_000);
   scheduler.every('alerts', 5 * minute, () => ctx.alerts.check(), 3 * minute);
   scheduler.every('servers', 30_000, () => ctx.servers.refresh());
+  scheduler.every('live-copies', 15_000, () => ctx.liveCopies.tick(), 30_000);
   scheduler.every('failover', 30_000, () => ctx.failover.tick(), 90_000);
   scheduler.every('panel-standby', 5 * minute, () => ctx.panelStandby.tick(), minute);
   scheduler.every('panel-alive', minute, () => ctx.panelStandby.beat());
@@ -194,6 +197,7 @@ async function start(): Promise<void> {
     scheduler.stop();
     ctx.updates.stop();
     ctx.reconciler.stopAll();
+    ctx.liveCopies.stop();
     ctx.domains.stop();
     terminals.close();
     ctx.ai.stop();

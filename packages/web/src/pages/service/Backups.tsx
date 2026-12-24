@@ -14,6 +14,7 @@ import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
 import { keys, useCatalog, useRole, useS3Destinations, useServiceBackups } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
+import { LiveCopyCard } from './LiveCopy.tsx';
 import { useServiceContext } from './ServiceLayout.tsx';
 
 export function BackupsTab() {
@@ -170,6 +171,7 @@ export function BackupsTab() {
             </p>
           )}
       </Card>
+      {service.liveCopyState !== null && <LiveCopyCard service={service} state={service.liveCopyState} />}
     </>
   );
 }

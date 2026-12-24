@@ -361,6 +361,7 @@ export const guide: GuideContent = {
               type: "steps",
               items: [
                 { title: "Baza → Zaxira nusxalar → Zaxira nusxa yaratish", text: "PostgreSQL, MySQL, MariaDB, MongoDB, Redis, ClickHouse va MinIO uchun. Nusxa roʻyxatda hajmi va vaqti bilan chiqadi; **yuklab olish** yoki **tiklash** mumkin." },
+                { title: "Baza → Zaxira nusxalar → Jonli nusxa", text: "Faqat PostgreSQL uchun. Baza zaxira serverda (server sahifasidagi **Server ishlamay qolsa** boʻlimida tanlanadi) uzluksiz takrorlanadi. Server oʻlsa, baza oʻsha nusxada davom etadi, koʻpi bilan oxirgi soniyalar yoʻqoladi. Zaxira nusxalar baribir kerak: adashib oʻchirilgan maʼlumot jonli nusxadan ham oʻchadi." },
                 { title: "Avtomatik jadval", text: "Cron ifodasi (server mintaqasida) va saqlash soni (1–365): eskilari oʻzi oʻchiriladi." },
                 { title: "Tashqi manzil", text: "[Sozlamalar → S3 manzillar](/settings/storage)da AWS S3, Cloudflare R2, MinIO… yoki loyihadagi **Fayl ombori**ni tanlang — har bir nusxa oʻsha yerga ham yuboriladi." },
               ],

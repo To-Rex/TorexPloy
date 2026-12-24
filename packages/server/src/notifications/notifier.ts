@@ -143,6 +143,16 @@ export class Notifier {
     }));
   }
 
+  liveCopyBehind(service: ServiceRecord, error: string): void {
+    const project = this.ctx.stores.projects.get(service.projectId)?.name ?? '';
+    this.dispatch(service.teamId, 'backup.failed', null, (texts) => ({
+      title: fill(texts.liveCopyBehind, { service: service.name }),
+      lines: [fill(texts.project, { project })],
+      detail: error,
+      path: `/services/${service.id}/backups`,
+    }));
+  }
+
   panelBackupFailed(teamId: string, error: string): void {
     this.dispatch(teamId, 'backup.failed', 'panel-backup', (texts) => ({ title: fill(texts.backupFailed, { service: 'TorexPloy' }), lines: [], detail: error, path: '/settings/platform' }));
   }
@@ -176,7 +186,10 @@ export class Notifier {
     this.dispatch(server.teamId, 'server.offline', null, (texts) => ({
       title: report.moved.length === 0 ? fill(texts.serverNotMoved, { server: server.name }) : fill(texts.serverMoved, { server: server.name, target: target.name, names: report.moved.join(', ') }),
       lines: [
-        ...(report.restored.length === 0 ? [] : [fill(texts.movedFromBackup, { names: report.restored.map(({ name, at }) => `${name} (${time.format(new Date(at))})`).join(', ') })]),
+        ...([true, undefined] as const).flatMap((live) => {
+          const names = report.restored.filter((entry) => entry.live === live).map(({ name, at }) => `${name} (${time.format(new Date(at))})`);
+          return names.length === 0 ? [] : [fill(live ? texts.movedLive : texts.movedFromBackup, { names: names.join(', ') })];
+        }),
         ...(report.stayed.length === 0 ? [] : [fill(texts.movedNot, { names: report.stayed.join(', ') })]),
         ...(report.switched.length === 0 ? [] : [fill(texts.dnsSwitched, { ip: target.publicIp ?? '', hosts: [...new Set(report.switched)].join(', ') })]),
         ...(report.hosts.length === 0 ? [] : [fill(texts.movedDns, { ip: target.publicIp ?? target.host ?? target.name, hosts: [...new Set(report.hosts)].join(', ') })]),

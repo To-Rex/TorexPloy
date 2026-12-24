@@ -20,6 +20,9 @@ export const PROXY_CONFIG_VOLUME = 'ploy-proxy-config';
 export const LABEL_MANAGED = 'ploy.managed';
 /** The role of a container in which a backup is tried out; one that is hours old was left by a panel that stopped. */
 export const CHECK_ROLE = 'check';
+/** The role of a container that follows a database from another server, and the label that names the database. */
+export const LIVE_COPY_ROLE = 'live-copy';
+export const LABEL_COPY_OF = 'ploy.copy-of';
 export const LABEL_ROLE = 'ploy.role';
 export const LABEL_APP = 'ploy.app';
 export const LABEL_DEPLOYMENT = 'ploy.deployment';
@@ -57,6 +60,10 @@ export function serviceContainer(service: { id: string; slug: string }): string 
 
 export function serviceVolume(service: { id: string }): string {
   return `ploy-data-${idPart(service.id)}`;
+}
+
+export function liveCopyContainer(serviceId: string): string {
+  return `ploy-live-${idPart(serviceId)}`;
 }
 
 export function cronContainer(cronJobId: string, runId: string): string {

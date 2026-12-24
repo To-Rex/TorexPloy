@@ -878,9 +878,25 @@ export interface ServiceDto {
   backupSchedule: string | null;
   backupRetention: number;
   backupDestinationId: string | null;
+  liveCopy: boolean;
+  /** Null for an engine that cannot have one. */
+  liveCopyState: LiveCopyStateDto | null;
   linkedApplications: { id: string; name: string }[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** The copy of a database that follows it on the standby server of its server. */
+export interface LiveCopyStateDto {
+  /** `waiting`: no standby server is chosen, or the database does not run. */
+  status: 'off' | 'waiting' | 'copying' | 'live' | 'behind';
+  /** The standby server of the database's server. */
+  server: { id: string; name: string } | null;
+  /** How much of the first copy has arrived, 0 to 1. */
+  progress: number | null;
+  /** When it last had everything the database had. */
+  syncedAt: string | null;
+  error: string | null;
 }
 
 // ---------------------------------------------------------------------------

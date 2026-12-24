@@ -53,6 +53,7 @@ Each change is one approval. Ask the person for the schedule if they have a pref
 
 - An S3 destination when none exists: the person must provide the bucket and keys (any S3-compatible storage). Create it with `POST /api/s3-destinations`, then test it.
 - A database service: `PATCH /api/services/{id}` with `backupSchedule`, `backupRetention`, `backupDestinationId`.
+- A PostgreSQL whose last hours must not be lost with its server: `liveCopy: true` keeps a second copy in step on the standby server of its server (`standbyServerId`, chosen on the server). It repeats deletions too, so it is no replacement for backups.
 - A volume: `PATCH /api/applications/{id}/volumes/{volumeId}` with its backup settings (look the fields up with `api_docs`).
 - A notification channel for `backup.failed`, if none.
 - Then take one backup now of each (`POST .../backups`) and check it succeeds.

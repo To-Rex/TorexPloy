@@ -1482,6 +1482,24 @@ CREATE INDEX dns_accounts_team ON dns_accounts(team_id);
 ALTER TABLE domains ADD COLUMN moved_from TEXT;
 `,
   },
+  {
+    version: 29,
+    name: 'live-copies',
+    sql: `
+-- Whether a second copy of this database follows it on the standby server of its server.
+ALTER TABLE services ADD COLUMN live_copy INTEGER NOT NULL DEFAULT 0 CHECK (live_copy IN (0,1));
+
+-- That copy: where it is, and when it last had everything the original had.
+CREATE TABLE live_copies (
+  service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+  server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  volume TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('copying','live','promoted')),
+  synced_at TEXT,
+  error TEXT
+);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

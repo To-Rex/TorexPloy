@@ -248,8 +248,8 @@ add('DELETE', '/api/applications/:id/previews/:previewId', 'developer', 'Remove 
 area = 'services';
 add('GET', '/api/catalog/services', 'viewer', 'Kinds of service that can be created (postgres, mysql, redis, mongo…) with their versions');
 add('POST', '/api/projects/:id/services', 'developer', 'Create a database or another service in a project', { body: createServiceSchema, undo: { kind: 'delete', path: '/api/services/{id}', query: { removeData: 'true' } } });
-add('GET', '/api/services/:id', 'viewer', 'One service: type, version, status, limits');
-add('PATCH', '/api/services/:id', 'developer', 'Change a service: name, limits, public port, backup schedule', { body: updateServiceSchema, undo: { kind: 'restore' } });
+add('GET', '/api/services/:id', 'viewer', 'One service: type, version, status, limits, and how its live copy is doing (`liveCopyState`)');
+add('PATCH', '/api/services/:id', 'developer', 'Change a service: name, limits, public port, backup schedule, and for PostgreSQL `liveCopy`: a second copy that follows it on the standby server of its server', { body: updateServiceSchema, undo: { kind: 'restore' } });
 add('DELETE', '/api/services/:id', 'admin', 'Delete a service', { queryNote: removeData });
 add('POST', '/api/services/:id/start', 'developer', 'Start a stopped service', { undo: { kind: 'call', method: 'POST', path: '/api/services/:id/stop', label: 'Stop it again' } });
 add('POST', '/api/services/:id/stop', 'developer', 'Stop a service (applications that use it lose their connection)', { undo: { kind: 'call', method: 'POST', path: '/api/services/:id/start', label: 'Start it again' } });

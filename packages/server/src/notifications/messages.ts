@@ -13,6 +13,7 @@ export interface MessageTexts {
   appCrashed: string;
   crashedHint: string;
   backupFailed: string;
+  liveCopyBehind: string;
   serverOffline: string;
   serverRecovered: string;
   panelTookOver: string;
@@ -20,6 +21,7 @@ export interface MessageTexts {
   serverMoved: string;
   serverNotMoved: string;
   movedFromBackup: string;
+  movedLive: string;
   movedNot: string;
   movedDns: string;
   dnsSwitched: string;
@@ -44,6 +46,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     appCrashed: '⚠️ {app}: konteyner qayta-qayta toʻxtab qolmoqda',
     crashedHint: 'Sababini ilova loglarida koʻring.',
     backupFailed: '❌ {service}: zaxira nusxa olinmadi',
+    liveCopyBehind: '⚠️ {service}: jonli nusxa ortda qoldi, server oʻlsa oxirgi maʼlumot yoʻqolishi mumkin',
     serverOffline: '🔌 {server} serveri bilan aloqa uzildi',
     serverRecovered: '✅ {server} serveri yana aloqada',
     panelTookOver: '🛟 Panel turgan {server} serveri ishlamay qoldi, panel endi {target} serverida ishlayapti',
@@ -51,6 +54,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     serverMoved: '🚚 {server} serveri ishlamay qoldi, {target} serveriga koʻchirildi: {names}',
     serverNotMoved: '⚠️ {server} serveri ishlamay qoldi, hech narsa koʻchirilmadi',
     movedFromBackup: 'Maʼlumoti oxirgi zaxira nusxadan, undan keyingi oʻzgarishlar yoʻq: {names}',
+    movedLive: 'Maʼlumoti jonli nusxadan, oxirgi soniyalargacha: {names}',
     movedNot: 'Koʻchirilmadi (diski yoki bazasining zaxira nusxasi yoʻq yoki tiklash yoqilmagan): {names}',
     movedDns: 'DNS’da bu domenlarni {ip} manziliga yoʻnaltiring: {hosts}',
     dnsSwitched: 'DNS yozuvi {ip} manziliga oʻzi almashtirildi: {hosts}',
@@ -86,6 +90,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     appCrashed: '⚠️ {app}: контейнер постоянно падает',
     crashedHint: 'Причина — в логах приложения.',
     backupFailed: '❌ {service}: резервная копия не создана',
+    liveCopyBehind: '⚠️ {service}: живая копия отстала, при отказе сервера последние данные могут пропасть',
     serverOffline: '🔌 Сервер {server} перестал отвечать',
     serverRecovered: '✅ Сервер {server} снова на связи',
     panelTookOver: '🛟 Сервер панели {server} вышел из строя, панель теперь работает на {target}',
@@ -93,6 +98,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     serverMoved: '🚚 Сервер {server} вышел из строя, на {target} перенесены: {names}',
     serverNotMoved: '⚠️ Сервер {server} вышел из строя, ничего не перенесено',
     movedFromBackup: 'Данные из последней резервной копии, более поздних изменений нет: {names}',
+    movedLive: 'Данные из живой копии, вплоть до последних секунд: {names}',
     movedNot: 'Не перенесены (у диска или базы нет резервной копии либо восстановление не включено): {names}',
     movedDns: 'Направьте в DNS эти домены на {ip}: {hosts}',
     dnsSwitched: 'Записи DNS уже переключены на {ip}: {hosts}',
@@ -128,6 +134,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     appCrashed: '⚠️ {app}: the container keeps crashing',
     crashedHint: 'The cause is in the app logs.',
     backupFailed: '❌ {service}: backup failed',
+    liveCopyBehind: '⚠️ {service}: the live copy has fallen behind, and the latest data would be lost with the server',
     serverOffline: '🔌 Server {server} stopped responding',
     serverRecovered: '✅ Server {server} is back',
     panelTookOver: '🛟 The panel’s server {server} is down, the panel now runs on {target}',
@@ -135,6 +142,7 @@ const WRITTEN: Record<'uz' | 'ru' | 'en', MessageTexts> = {
     serverMoved: '🚚 Server {server} is down, moved to {target}: {names}',
     serverNotMoved: '⚠️ Server {server} is down and nothing could be moved',
     movedFromBackup: 'Data is from the last backup, changes made after it are missing: {names}',
+    movedLive: 'Data is from the live copy, up to the last seconds: {names}',
     movedNot: 'Not moved (a volume or database has no backup, or restoring is off): {names}',
     movedDns: 'Point these domains to {ip} in DNS: {hosts}',
     dnsSwitched: 'DNS records already switched to {ip}: {hosts}',

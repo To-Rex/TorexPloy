@@ -76,7 +76,12 @@ export function registerServiceRoutes(app: Hono<Env>, ctx: Context): void {
     if (input.publicPort != null && [22, 80, 443].includes(input.publicPort)) {
       throw new AppError('validation_failed', 'This port is reserved', { issues: [{ path: 'publicPort', code: 'custom', message: 'Reserved port' }] });
     }
+    if (input.liveCopy === true && service.type !== 'postgres') throw new AppError('bad_request', 'Only PostgreSQL can have a live copy');
+    if (input.liveCopy === true && !service.liveCopy && stores.servers.get(service.serverId)?.standbyServerId == null) {
+      throw new AppError('bad_request', 'Choose a standby server for the server of this database first: the live copy is kept there');
+    }
     const updated = stores.services.update(service.id, input);
+    if (updated.liveCopy !== service.liveCopy) void ctx.liveCopies.tick();
     ctx.maintenance.forgetBackupSchedule(service.id);
     const runtimeChanged = input.publicPort !== undefined || input.cpuLimit !== undefined || input.memoryLimitMb !== undefined;
     if (runtimeChanged && (updated.publicPort !== service.publicPort || updated.cpuLimit !== service.cpuLimit || updated.memoryLimitMb !== service.memoryLimitMb)) {

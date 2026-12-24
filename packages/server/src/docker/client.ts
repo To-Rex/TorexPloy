@@ -871,6 +871,14 @@ export class DockerClient {
     return { execId: created.Id, socket };
   }
 
+  /** Start a process whose stdin and stdout carry bytes; the hijacked connection answers with multiplexed stdout and stderr. */
+  async execPipe(id: string, cmd: string[]): Promise<Duplex> {
+    const created = await this.call<{ Id: string }>('POST', `/containers/${encodeURIComponent(id)}/exec`, {
+      body: { AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: false, Cmd: cmd },
+    });
+    return this.upgrade(`/exec/${created.Id}/start`, { Detach: false, Tty: false });
+  }
+
   /** Resize an exec's TTY. A process that already exited cannot be resized, which is harmless. */
   async resizeExec(execId: string, cols: number, rows: number): Promise<void> {
     try {

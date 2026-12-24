@@ -187,8 +187,8 @@ await step(`an archive of ${UPLOAD_MB} MB is received`, async () => {
 });
 
 /** A database with 50000 rows and a finished backup of them. */
-async function filledDatabase(name: string, server: ServerDto) {
-  const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'postgres', name, serverId: server.id });
+async function filledDatabase(name: string, server: ServerDto, version = '17') {
+  const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'postgres', name, version, serverId: server.id });
   await until('PostgreSQL', 180, async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running');
   const tree = await until('its database', 60, async () => (await api<{ database: string }>('GET', `/api/services/${service.id}/credentials`)).database);
   const run = async (sql: string): Promise<DbRunResultDto> => {
@@ -203,6 +203,34 @@ async function filledDatabase(name: string, server: ServerDto) {
   return { service, backup, run, count: async () => Number((await run('SELECT count(*) FROM live')).results[0]!.rows[0]![0]) };
 }
 
+type FilledDatabase = Awaited<ReturnType<typeof filledDatabase>>;
+
+const inStep = (id: string, since: number) =>
+  until('the live copy to be in step', 300, async () => {
+    const { liveCopyState: state } = await api<ServiceDto>('GET', `/api/services/${id}`);
+    if (state?.error != null) throw new Error(state.error);
+    return state?.status === 'live' && Date.parse(state.syncedAt!) > since;
+  });
+
+/** Give a database a live copy, then write into it every 50 ms, in a table its backup does not have. */
+async function followed({ service, run }: FilledDatabase, machine: string[]): Promise<number> {
+  await run('CREATE TABLE ticks (at timestamptz DEFAULT clock_timestamp())');
+  const asked = Date.now();
+  await api('PATCH', `/api/services/${service.id}`, { liveCopy: true });
+  await inStep(service.id, asked);
+  const container = docker(...machine, 'ps', '--filter', 'label=ploy.role=service', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
+  docker(...machine, 'exec', '-d', container, 'sh', '-c', 'while psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qc "INSERT INTO ticks DEFAULT VALUES"; do sleep 0.05; done');
+  return Math.round((Date.now() - asked) / 1000);
+}
+
+/** How much of what was written before `died` is missing, in seconds. */
+async function lost({ run }: FilledDatabase, died: number): Promise<string> {
+  const [count, last] = (await run('SELECT count(*), extract(epoch FROM max(at)) FROM ticks')).results[0]!.rows[0]!.map(Number) as [number, number];
+  const seconds = died / 1000 - last;
+  assert.ok(count > 20 && seconds < 5, `${count} rows, the last one ${seconds} s before the end`);
+  return `${Math.max(seconds, 0).toFixed(2)} s of writes lost`;
+}
+
 const database = await step('a PostgreSQL backup brings the rows back', async () => {
   const { service, backup, run, count } = await filledDatabase('db', local);
   await run('DELETE FROM live');
@@ -215,7 +243,7 @@ await step('a Redis backup brings the keys back, and what is written after is ke
   const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'redis', name: 'cache', serverId: local.id });
   const running = async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running';
   await until('Redis', 120, running);
-  const name = docker('ps', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
+  const name = docker('ps', '--filter', 'label=ploy.role=service', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
   const redis = (command: string): string => docker('exec', name, 'sh', '-c', `redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ${command}`);
   redis('mset first 1 second 2');
   const backup = await api<BackupDto>('POST', `/api/services/${service.id}/backups`);
@@ -234,7 +262,7 @@ await step('a Redis backup brings the keys back, and what is written after is ke
 async function engine(input: { type: string; name: string; version?: string }, server: ServerDto, machine: string[] = []) {
   const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { ...input, serverId: server.id });
   await until(input.name, 300, async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running');
-  const container = docker(...machine, 'ps', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
+  const container = docker(...machine, 'ps', '--filter', 'label=ploy.role=service', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
   const path = `/api/services/${service.id}/backups`;
   return {
     service,
@@ -479,6 +507,7 @@ if (machines.length > 1) {
 
 /** Where the application `remote-<n>` runs: on its own server, until that one dies. */
 const at = machines.map((entry) => entry.machine);
+let moved: FilledDatabase | undefined;
 if (machines.length > 1) {
   await step('a server dies: its applications, database and files start on its standby server, and it returns without them', async () => {
     const [dead, spare] = machines as [(typeof machines)[number], (typeof machines)[number]];
@@ -494,16 +523,21 @@ if (machines.length > 1) {
     const what = (names: string[]): string[] => [...new Set(names.map((name) => name.replace(/-[a-z0-9]{8}-\d+$/, '')))].sort();
     const before = what(running(['exec', dead.machine, 'docker']));
     assert.equal(before.length, 7, before.join());
-    docker('pause', dead.machine);
+    const copied = await followed(db, inDead);
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
     const died = Date.now();
+    docker('pause', dead.machine);
     await until('everything to move', 900, async () => {
       const { applications, services } = await api<{ applications: ApplicationDto[]; services: ServiceDto[] }>('GET', `/api/projects/${project.id}`);
       return [...applications, ...services].every((entry) => entry.serverId !== dead.server.id);
     });
-    const moved = Math.round((Date.now() - died) / 1000);
+    const after = Math.round((Date.now() - died) / 1000);
     for (const [host, text] of [['remote-1', /Welcome to nginx/], ['moved', /^again v\d+/], ['stack', /composed/]] as const) await until(`the page of ${host}`, 240, () => text.test(visit(`${host}.live.example.com`, spare.machine)));
     const back = Math.round((Date.now() - died) / 1000);
     assert.equal(await db.count(), 50_000);
+    const missing = await lost(db, died);
+    assert.equal((await api<ServiceDto>('GET', `/api/services/${db.service.id}`)).liveCopyState?.status, 'waiting', 'its new server has no standby server');
+    moved = db;
     assert.equal(await until('the files', 60, () => store.inside(store.state, there)), store.before);
     assert.equal(docker(...there, 'exec', bucket.container, 'cat', '/data/photos/note'), 'kept', 'MinIO runs on its files there');
     docker('unpause', dead.machine);
@@ -511,7 +545,19 @@ if (machines.length > 1) {
     assert.ok(docker('exec', dead.machine, 'docker', 'volume', 'ls', '-q').split('\n').filter((name) => /^ploy-(vol|data)-/.test(name)).length >= 2, 'its volumes are still there');
     assert.deepEqual(what(running(there)), before);
     at[0] = spare.machine;
-    return `everything had moved ${moved} s after it died, the pages answered after ${back} s`;
+    return `a live copy was ready in ${copied} s; everything had moved ${after} s after it died, the pages answered after ${back} s, ${missing}`;
+  });
+
+  await step('the database that moved gets a live copy on the first server, which catches up after it was away', async () => {
+    const [first, now] = machines as [(typeof machines)[number], (typeof machines)[number]];
+    const asked = Date.now();
+    await api('PATCH', `/api/servers/${now.server.id}`, { standbyServerId: first.server.id });
+    await inStep(moved!.service.id, asked);
+    const name = docker('exec', first.machine, 'docker', 'ps', '--filter', 'label=ploy.role=live-copy', '--format', '{{.Names}}');
+    docker('exec', first.machine, 'docker', 'kill', name);
+    await moved!.run('INSERT INTO live SELECT generate_series(50001, 250000)');
+    await inStep(moved!.service.id, Date.now());
+    assert.equal(docker('exec', first.machine, 'docker', 'ps', '--filter', 'label=ploy.role=live-copy', '--format', '{{.Names}}'), name);
   });
 }
 
@@ -522,6 +568,21 @@ await step('the panel restarts: pages keep answering, the session and every serv
   await until('every server', 120, async () => (await api<ServerDto[]>('GET', '/api/servers')).every((server) => server.status === 'ready'));
   for (const [index, machine] of at.entries()) assert.match(visit(`remote-${index + 1}.live.example.com`, machine), /Welcome to nginx/);
 });
+
+if (moved !== undefined) {
+  await step('a live copy follows again after the panel restarted, and leaves nothing behind when it is switched off', async () => {
+    const service = moved!.service.id;
+    const began = Date.now();
+    await inStep(service, began);
+    const seconds = Math.round((Date.now() - began) / 1000);
+    await api('PATCH', `/api/services/${service}`, { liveCopy: false });
+    const [first, now] = machines as [(typeof machines)[number], (typeof machines)[number]];
+    await until('it to go', 60, () => docker('exec', first.machine, 'sh', '-c', 'docker ps -aq --filter label=ploy.role=live-copy; docker volume ls -q | grep -e -live- || true') === '');
+    await until('the log to be let go', 60, async () => Number((await moved!.run('SELECT count(*) FROM pg_replication_slots')).results[0]!.rows[0]![0]) === 0);
+    await api('PATCH', `/api/servers/${now.server.id}`, { standbyServerId: null });
+    return `in step ${seconds} s after the restart`;
+  });
+}
 
 await step('the machine of the panel is lost: a new panel takes over from the backup and its key', async () => {
   const cli = (...args: string[]): string => docker('exec', CONTROL, 'node', 'packages/server/src/cli.ts', ...args);
@@ -562,17 +623,24 @@ if (machines.length > 1) {
     const { applications, services } = await all();
     for (const app of applications) if (app.serverId === local.id && app.id !== web.id) await api('DELETE', `/api/applications/${app.id}`);
     for (const service of services) if (service.serverId === local.id) await api('DELETE', `/api/services/${service.id}`);
-    const [db, store] = await Promise.all([filledDatabase('last-db', local), filledVolume('last-files', local, []), nodeApp('late', local)]);
-    await api('PATCH', `/api/servers/${local.id}`, { standbyServerId: spare.server.id, standbyData: true });
-    const ready = await until('the standby panel', 600, async () => {
-      const { panelStandby } = await api<ServerDto>('GET', `/api/servers/${local.id}`);
-      if (panelStandby?.error != null) throw new Error(panelStandby.error);
-      return panelStandby?.at ?? false;
-    });
-    assert.ok(Date.parse(ready) > 0);
+    const [db, store] = await Promise.all([filledDatabase('last-db', local, '18'), filledVolume('last-files', local, []), nodeApp('late', local)]);
+    const standby = { standbyServerId: spare.server.id, standbyData: true };
+    await api('PATCH', `/api/servers/${local.id}`, standby);
+    const upToDate = (since: number) =>
+      until('the standby panel', 600, async () => {
+        const { panelStandby } = await api<ServerDto>('GET', `/api/servers/${local.id}`);
+        if (panelStandby?.error != null) throw new Error(panelStandby.error);
+        return Date.parse(panelStandby?.at ?? '') > since;
+      });
+    await upToDate(0);
+    await followed(db, []);
+    // The second panel has to know of the live copy; asking for the same again sends it everything now.
+    const known = Date.now();
+    await api('PATCH', `/api/servers/${local.id}`, standby);
+    await upToDate(known);
     const others = at.map((machine, index) => docker('exec', machine, 'sh', '-c', `docker inspect -f '{{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=ploy.app=${remote[index]!.id})`));
-    docker('stop', '-t', '5', CONTROL, ...docker('ps', '-q', '--filter', 'label=ploy.managed=true').split('\n'));
     const died = Date.now();
+    docker('stop', '-t', '5', CONTROL, ...docker('ps', '-q', '--filter', 'label=ploy.managed=true').split('\n'));
     session.panel = `http://${docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', spare.machine)}:3000`;
     session.cookie = '';
     await until('the second panel', 600, async () => (await api<{ status: string }>('GET', '/api/health')).status !== 'standby');
@@ -587,6 +655,7 @@ if (machines.length > 1) {
     for (const [host, text] of [['web', /Welcome to nginx/], ['late', /^built v\d+/]] as const) await until(`the page of ${host}`, 240, () => text.test(visit(`${host}.live.example.com`, spare.machine)));
     const back = Math.round((Date.now() - died) / 1000);
     assert.equal(await db.count(), 50_000);
+    const missing = await lost(db, died);
     assert.equal(await until('the files', 60, () => store.inside(store.state, ['exec', spare.machine, 'docker'])), store.before);
     assert.deepEqual(at.map((machine, index) => docker('exec', machine, 'sh', '-c', `docker inspect -f '{{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=ploy.app=${remote[index]!.id})`)), others, 'applications on other servers were touched');
     // The old machine returns with a panel that knows nothing of all this.
@@ -597,7 +666,7 @@ if (machines.length > 1) {
     });
     assert.match(execFileSync('sudo', ['cat', '/root/.ssh/authorized_keys'], { encoding: 'utf8' }), /torexploy-/, 'and lets the new one in');
     assert.equal((await api<ServerDto[]>('GET', '/api/servers')).length, servers.length);
-    return `took over ${over} s after the machine died, its pages answered after ${back} s`;
+    return `took over ${over} s after the machine died, its pages answered after ${back} s, ${missing}`;
   });
 }
 

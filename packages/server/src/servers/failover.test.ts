@@ -235,3 +235,65 @@ test('a server that returns before the end keeps everything, and so does one who
     await p.close();
   }
 });
+
+test('a database with a live copy continues on it, unless a backup is newer or the copy does not start', async () => {
+  const p = await panel();
+  try {
+    const { stores, ctx } = p;
+    stores.servers.update(p.dead, { standbyServerId: p.spare });
+    const seen = Date.now() - 60_000;
+    const copy = (id: string, syncedAt: number) => {
+      stores.liveCopies.begin(id, p.spare, `copy-of-${id}`);
+      stores.liveCopies.setStatus(id, 'live');
+      stores.db.run('UPDATE live_copies SET synced_at = ? WHERE service_id = ?', new Date(syncedAt).toISOString(), id);
+    };
+    const backUp = (id: string, at: number) => stores.db.run('UPDATE backups SET started_at = ? WHERE service_id = ?', new Date(at).toISOString(), id);
+    const hour = 3_600_000;
+    // In step until the end; its application needs a cache too.
+    const followed = p.service('followed', 'postgres', 1);
+    const cache = p.service('cache', 'redis', 0);
+    const shop = p.app('shop');
+    stores.links.create(shop, followed, '');
+    stores.links.create(shop, cache, 'CACHE');
+    copy(followed, seen - 5_000);
+    // Fell behind days ago, with a backup from after that, and one from before.
+    const newerBackup = p.service('newer-backup', 'postgres', 1);
+    copy(newerBackup, seen - 72 * hour);
+    backUp(newerBackup, seen - 5 * hour);
+    const olderBackup = p.service('older-backup', 'postgres', 1);
+    copy(olderBackup, seen - 5 * hour);
+    backUp(olderBackup, seen - 72 * hour);
+    // Not whole yet.
+    const unfinished = p.service('unfinished', 'postgres', 0);
+    stores.liveCopies.begin(unfinished, p.spare, 'half');
+    const broken = p.service('broken', 'postgres', 1);
+    copy(broken, seen - 5_000);
+
+    const promoted: string[] = [];
+    ctx.liveCopies.promote = async (service, to) => {
+      assert.equal(to, p.spare);
+      promoted.push(service.slug);
+      if (service.slug === 'broken') throw new Error('invalid checkpoint record');
+      return { volume: `copy-of-${service.id}`, at: '2026-12-24T10:21:07.000Z' };
+    };
+    p.die();
+    stores.db.run('UPDATE servers SET last_seen_at = ? WHERE id = ?', new Date(seen).toISOString(), p.dead);
+    await ctx.failover.tick();
+    assert.deepEqual([followed, cache, shop, newerBackup, olderBackup, unfinished].map(p.where), ['spare', 'spare', 'spare', 'dead', 'dead', 'dead'], 'a copy that was in step needs no permission for old data');
+    assert.deepEqual([stores.services.get(followed)!.volumeName, stores.liveCopies.get(followed), stores.services.get(followed)!.status], [`copy-of-${followed}`, undefined, 'running']);
+    assert.ok(!p.actions.some((action) => action.startsWith('restore')));
+    for (let index = 0; index < 3; index += 1) await ctx.failover.tick();
+    assert.deepEqual([p.where(broken), stores.liveCopies.get(broken)?.status, promoted.filter((name) => name === 'broken').length], ['dead', 'live', 3]);
+    assert.deepEqual(p.reports[0]!.restored, [{ name: 'followed', at: '2026-12-24T10:21:07.000Z', live: true }]);
+
+    stores.servers.update(p.dead, { standbyData: true });
+    ctx.failover.reconsider(p.dead);
+    for (let index = 0; index < 3; index += 1) await ctx.failover.tick();
+    assert.deepEqual([newerBackup, olderBackup, broken, unfinished].map(p.where), ['spare', 'spare', 'spare', 'dead']);
+    assert.deepEqual(p.actions.filter((action) => action.startsWith('restore')).map((action) => action.split(' ')[1]).sort(), ['broken', 'newer-backup']);
+    assert.ok(promoted.includes('older-backup') && !promoted.includes('newer-backup'));
+    assert.ok(!p.removed.some((name) => name.startsWith('copy-of-')), 'no copy is ever removed on the way');
+  } finally {
+    await p.close();
+  }
+});

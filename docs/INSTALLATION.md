@@ -76,16 +76,38 @@ Ikkinchi server boʻlsa, ikkita sozlama kifoya:
 - **Oddiy server uchun:** Serverlar → server → “Server ishlamay qolsa” boʻlimida zaxira serverni tanlang. Baza va diskli ilovalar ham koʻchsin desangiz, “Bazalar va disklar ham koʻchsin”ni yoqing va ularga zaxira jadvali qoʻying: maʼlumot oxirgi nusxadan tiklanadi.
 - **Panel turgan server uchun:** xuddi shu boʻlim. Tanlangan serverda panelning ikkinchi nusxasi tayyor turadi (u yerda 3000-port boʻsh boʻlsin). Asosiy mashina oʻlsa, taxminan 8 daqiqada oʻrnini egallaydi, ilovalari yana 2–5 daqiqada koʻchadi: `http://<zaxira server IP>:3000`, email va parol oʻsha.
 
+- **PostgreSQL uchun qoʻshimcha:** baza → Zaxira nusxalar → “Jonli nusxa”ni yoqing. Baza zaxira serverda uzluksiz takrorlanadi, server oʻlsa oxirgi nusxadan emas, oxirgi soniyalardan davom etadi (pastda).
+
 Bilib qoʻying:
 
 - **Domenlar.** Cloudflare’dagi domenlar yangi serverga oʻzi oʻtadi, agar Sozlamalar → DNS boʻlimida hisobingizni ulagan boʻlsangiz (pastda). Qolganlarining DNS yozuvini oʻzingiz oʻzgartirasiz, qaysilari ekani bildirishnomada yoziladi. DNS TTL’ni oldindan 5 daqiqaga tushirib qoʻying: eski manzil shuncha vaqt esda qoladi.
-- Zaxira nusxasi yoʻq baza yoki disk, uni ishlatadigan ilova va oʻz diski bor Compose loyihasi joyida qoladi. Redis va RabbitMQ boʻsh holda koʻchishi mumkin.
+- Zaxira nusxasi ham, jonli nusxasi ham yoʻq baza yoki disk, uni ishlatadigan ilova va oʻz diski bor Compose loyihasi joyida qoladi. Redis va RabbitMQ boʻsh holda koʻchishi mumkin.
 - Server rejali oʻchirilsa ham (5 daqiqadan uzoq) shu ish boʻladi. Oldin zaxira serverni “Hech narsa koʻchirilmasin”ga qaytaring.
 - Eski server qaytsa, koʻchib ketgan ilovalarning konteynerlari undan olib tashlanadi, disklari qoladi. Orqaga oʻzi koʻchmaydi.
 - Eski panel mashinasi qaytsa, undagi panel oʻzini toʻxtatadi va yangi panelga SSH orqali kirishga ruxsat beradi. Keyin ikki yoʻl bor:
   - **Eski mashina endi zaxira boʻlsin** (tavsiya): eski mashinada `docker rm -f ploy-control && rm /var/lib/torexploy/retired.json`, soʻng yangi panelda asosiy server sahifasida zaxira qilib eski mashinani tanlang.
   - **Panel eski mashinaga qaytsin:** almashishdan keyingi oʻzgarishlar yoʻqoladi. Avval yangi panel mashinasida `docker rm -f ploy-control`, soʻng eski mashinada `rm /var/lib/torexploy/retired.json /var/lib/torexploy/installation && docker restart ploy-control`.
 - Kutmasdan almashtirish uchun zaxira serverda: `docker exec ploy-control node packages/server/src/cli.ts take-over`.
+
+#### PostgreSQL’ning jonli nusxasi
+
+Birinchi nusxa baza ishlab turganda olinadi, keyin har bir oʻzgarish darhol yuboriladi. Holati shu kartada koʻrinadi: “Jonli” boʻlsa, hammasi joyida.
+
+- Zaxira serverda baza hajmicha boʻsh joy boʻlsin, protsessor turi bir xil boʻlsin (ikkalasi x86 yoki ikkalasi ARM).
+- Oʻzgarishlar panel turgan server orqali oʻtadi. Panel yoki aloqa toʻxtasa, nusxa kutadi va keyin yetib oladi. Asl baza bu vaqtda jurnalini saqlab turadi, lekin yoqilgan paytdagi boʻsh diskning choragidan oshirmaydi. Bu yetmasa, nusxa boshidan olinadi.
+- Oxirgi bir necha soniya yoʻqolishi mumkin: baza nusxani kutib sekinlashmaydi.
+- Adashib oʻchirilgan maʼlumot nusxada ham oʻchadi. Zaxira jadvalini ham qoldiring.
+- Baza koʻchgandan keyin yangi serverga ham zaxira server tanlang, shunda jonli nusxa oʻzi qayta yaratiladi.
+
+Ishlab turgan baza nusxa olingan bazaning oʻzi boʻlmasa, panel nusxani oʻchirmaydi. Bu server oʻrniga boʻsh mashina qoʻyilganda yoki nusxa ishga tushmay, baza zaxiradan tiklanganda boʻladi. Maʼlumotni nusxadan olish uchun zaxira serverda:
+
+```bash
+docker ps --filter label=ploy.role=live-copy            # nusxaning nomi: ploy-live-…
+docker exec -u postgres ploy-live-… pg_ctl promote
+docker exec ploy-live-… sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > baza.sql
+```
+
+Soʻng `baza.sql` ni yangi bazaga yuklang va jonli nusxani oʻchirib qayta yoqing.
 
 #### Domenlar ham oʻzi oʻtsin (Cloudflare)
 

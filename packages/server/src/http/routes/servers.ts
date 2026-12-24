@@ -52,6 +52,7 @@ export function registerServerRoutes(app: Hono<Env>, ctx: Context): void {
     }
     stores.servers.update(server.id, input);
     if (input.standbyServerId !== undefined || input.standbyData !== undefined) ctx.failover.reconsider(server.id);
+    if (input.standbyServerId !== undefined) void ctx.liveCopies.tick();
     if (server.kind === 'local' && input.standbyServerId !== undefined) void ctx.panelStandby.tick().catch((error: unknown) => ctx.logger.warn('The standby panel could not be set up', { error: errorMessage(error) }));
     // A new name or build server must not cut what is running there.
     if (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined) await ctx.connections.invalidate(server.id);

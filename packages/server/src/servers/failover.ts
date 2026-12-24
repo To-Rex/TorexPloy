@@ -6,7 +6,8 @@
  * the way there, and moving because of it would leave everything running twice.
  *
  * Applications are deployed again from the same commit, archive or image. Databases and volumes go along only when
- * the owner allowed it, because they come from their last backup and what was written since is not in it.
+ * the owner allowed it, because they come from their last backup and what was written since is not in it. A database
+ * with a live copy on the standby server (`LiveCopies`) needs no such permission: it continues on that copy.
  *
  * What uses each other moves together or stays together. Everything a group needs is made ready beside the original,
  * in volumes of its own, and one transaction then says it lives there now: a panel that restarts in the middle starts
@@ -22,7 +23,7 @@ import { appVolume, idPart, LABEL_APP, LABEL_MANAGED, serviceVolume } from '../d
 import { generateDomain } from '../domains/generate.ts';
 import { errorMessage } from '../lib/errors.ts';
 import { eachLimit } from '../lib/pool.ts';
-import type { ApplicationRecord, MoveRecord, ServerRecord, ServiceRecord, Stores } from '../store/index.ts';
+import type { ApplicationRecord, BackupRecord, MoveRecord, ServerRecord, ServiceRecord, Stores } from '../store/index.ts';
 
 const PROBE_MS = 5_000;
 const ATTEMPTS = 3;
@@ -34,8 +35,8 @@ const doneKey = (serverId: string): string => `failover.${serverId}`;
 
 export interface MoveReport {
   moved: string[];
-  /** What has its data from a backup, and from when. */
-  restored: { name: string; at: string }[];
+  /** What has its data from a backup or, when `live`, from its live copy, and from when. */
+  restored: { name: string; at: string; live?: true }[];
   stayed: string[];
   /** Domains whose DNS records point to the new server already. */
   switched: string[];
@@ -60,6 +61,23 @@ const volumeBackups = (stores: Stores, id: string) => stores.volumeBackups.listF
 /** The last try takes the backup before the newest, in case that one is damaged. */
 const pick = <T>(backups: T[], attempt: number): T | undefined => (attempt === ATTEMPTS ? backups[1] : undefined) ?? backups[0];
 
+/** A live copy that was in step this shortly before its server was last seen has all but the last moments. */
+const IN_STEP_MS = 10 * 60_000;
+const followed = (stores: Stores, server: ServerRecord, to: string | null, id: string): boolean => {
+  const copy = stores.liveCopies.get(id);
+  return copy !== undefined && copy.serverId === to && (copy.status === 'promoted' || (copy.status === 'live' && copy.syncedAt !== null && Date.parse(copy.syncedAt) > Date.parse(server.lastSeenAt ?? '') - IN_STEP_MS));
+};
+
+/** What the database `id` of a dead server starts with on the server `to`: its live copy, a backup, or nothing. */
+function dataOf(stores: Stores, server: ServerRecord, to: string | null, id: string, attempt = 1): 'copy' | BackupRecord | undefined {
+  const backup = server.standbyData ? pick(serviceBackups(stores, id), attempt) : undefined;
+  if (backup !== undefined && attempt === ATTEMPTS) return backup;
+  const copy = stores.liveCopies.get(id);
+  // One that had fallen behind long before is worth no more than a backup, and only the newer of the two is.
+  const newer = copy?.status === 'live' && copy.serverId === to && server.standbyData && (copy.syncedAt ?? '') > (backup?.startedAt ?? '');
+  return newer || followed(stores, server, to, id) ? 'copy' : backup;
+}
+
 /** What of a server can start elsewhere, in groups that use each other, and the names of what cannot. */
 export function planMoves(stores: Stores, server: ServerRecord): { groups: Pick<MoveRecord, 'services' | 'applications'>[]; stayed: string[] } {
   const services = stores.services.listForServer(server.id);
@@ -74,7 +92,7 @@ export function planMoves(stores: Stores, server: ServerRecord): { groups: Pick<
     groups.push({ services: joined.flatMap((group) => group.services), applications: [...joined.flatMap((group) => group.applications), app] });
   }
   const movable = (group: (typeof groups)[number]): boolean =>
-    group.services.every((service) => server.standbyData && (DISPOSABLE.has(service.type) || serviceBackups(stores, service.id).length > 0)) &&
+    group.services.every((service) => dataOf(stores, server, server.standbyServerId, service.id) !== undefined || (DISPOSABLE.has(service.type) && (server.standbyData || group.services.some(({ id }) => followed(stores, server, server.standbyServerId, id))))) &&
     group.applications.every((app) => (app.kind !== 'compose' || !keepsFiles(app)) && stores.volumes.listForApplication(app.id).every((volume) => server.standbyData && volumeBackups(stores, volume.id).length > 0));
   const ids = (records: { id: string }[]): string[] => records.map((record) => record.id);
   return {
@@ -233,13 +251,19 @@ export class Failover {
     const docker = await connections.docker(move.toServerId);
     const restored: MoveReport['restored'] = [];
 
+    const lost = stores.servers.get(move.fromServerId)!;
     for (const service of services) {
+      const data = dataOf(stores, lost, move.toServerId, service.id, attempt);
+      if (data === 'copy') {
+        const { volume, at } = await this.ctx.liveCopies.promote(service, move.toServerId);
+        service.volumeName = volume;
+        restored.push({ name: service.name, at, live: true });
+      }
       await this.ctx.services.bringUp(service);
-      const backup = pick(serviceBackups(stores, service.id), attempt);
-      if (backup !== undefined) {
-        await this.ctx.services.restoreFresh(service, backup);
-        restored.push({ name: service.name, at: backup.startedAt });
-      } else if (!DISPOSABLE.has(service.type)) throw new Error(`${service.name} has no backup any more`);
+      if (typeof data === 'object') {
+        await this.ctx.services.restoreFresh(service, data);
+        restored.push({ name: service.name, at: data.startedAt });
+      } else if (data === undefined && !DISPOSABLE.has(service.type)) throw new Error(`${service.name} has no backup any more`);
       if (service.status === 'stopped') await docker.stopContainer(service.containerName, 60);
     }
     for (const { app, volumes } of applications) {
@@ -260,11 +284,11 @@ export class Failover {
     if (this.returned(move.fromServerId)) return false;
 
     const hosts: string[] = [];
-    const lost = stores.servers.get(move.fromServerId);
-    const from = lost?.publicIp ?? (isIP(lost?.host ?? '') === 0 ? null : lost!.host);
+    const from = lost.publicIp ?? (isIP(lost.host ?? '') === 0 ? null : lost.host);
     stores.db.transaction(() => {
       for (const service of services) {
         stores.services.moveTo(service.id, move.toServerId, service.volumeName, service.publicPort);
+        stores.liveCopies.delete(service.id); // it is the database now, or older than the backup that is
         if (service.status !== 'stopped') stores.services.setStatus(service.id, 'running');
       }
       for (const { app: { id }, volumes } of applications) {

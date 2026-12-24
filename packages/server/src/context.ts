@@ -33,6 +33,7 @@ import type { Failover } from './servers/failover.ts';
 import type { PanelStandby } from './servers/standby.ts';
 import type { ConnectionManager } from './servers/connections.ts';
 import type { ServerManager } from './servers/manager.ts';
+import type { LiveCopies } from './services/live-copy.ts';
 import type { ServiceManager } from './services/manager.ts';
 import type { StorageManager } from './storage/manager.ts';
 import type { TransferManager } from './transfer/manager.ts';
@@ -55,6 +56,7 @@ export interface Context {
   compose: ComposeEngine;
   reconciler: Reconciler;
   services: ServiceManager;
+  liveCopies: LiveCopies;
   storage: StorageManager;
   github: GithubApp;
   gitProviders: GitProviders;

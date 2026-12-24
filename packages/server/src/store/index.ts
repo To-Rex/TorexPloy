@@ -10,6 +10,7 @@ import { BackupStore, CronStore, DomainStore, EnvStore, InstallationStore, LinkS
 import { GitProviderStore } from './git.ts';
 import { NotificationStore } from './notifications.ts';
 import { DnsAccountStore } from './dns.ts';
+import { LiveCopyStore } from './live-copies.ts';
 import { RegistryStore } from './registries.ts';
 import { S3DestinationStore } from './s3.ts';
 import { ServerStore } from './servers.ts';
@@ -39,6 +40,7 @@ export interface Stores {
   services: ServiceStore;
   links: LinkStore;
   backups: BackupStore;
+  liveCopies: LiveCopyStore;
   cron: CronStore;
   installations: InstallationStore;
   gitProviders: GitProviderStore;
@@ -76,6 +78,7 @@ export function createStores(db: Database, secrets: Secrets): Stores {
     services: new ServiceStore(db, secrets),
     links: new LinkStore(db),
     backups: new BackupStore(db),
+    liveCopies: new LiveCopyStore(db),
     cron: new CronStore(db),
     installations: new InstallationStore(db),
     gitProviders: new GitProviderStore(db, secrets),
@@ -99,6 +102,7 @@ export type * from './git.ts';
 export type * from './identity.ts';
 export type * from './notifications.ts';
 export type * from './dns.ts';
+export type * from './live-copies.ts';
 export type * from './registries.ts';
 export type * from './s3.ts';
 export type * from './resources.ts';

@@ -196,7 +196,13 @@ export const useAppMetrics = (id: string, range: MetricRange) =>
     placeholderData: keepPreviousData,
   });
 
-export const useService = (id: string) => useQuery({ queryKey: keys.service(id), queryFn: () => api.get<ServiceDto>(`/api/services/${id}`) });
+export const useService = (id: string) =>
+  useQuery({
+    queryKey: keys.service(id),
+    queryFn: () => api.get<ServiceDto>(`/api/services/${id}`),
+    // How far a live copy has come is not announced.
+    refetchInterval: (query) => (query.state.data?.liveCopy === true ? 15_000 : false),
+  });
 export const useServiceBackups = (id: string) => useQuery({ queryKey: keys.servicePart(id, 'backups'), queryFn: () => api.get<BackupDto[]>(`/api/services/${id}/backups`) });
 export const useServiceMetrics = (id: string, range: MetricRange) =>
   useQuery({

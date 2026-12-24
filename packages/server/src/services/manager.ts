@@ -117,8 +117,8 @@ export class ServiceManager {
     return service;
   }
 
-  /** What every container of an engine has in common: a service, and the throwaway one its backup is tried in. */
-  private containerBase(template: ContainerTemplate) {
+  /** What every container of an engine has in common: a service, its live copy, and the throwaway one its backup is tried in. */
+  containerBase(template: ContainerTemplate) {
     return {
       Image: template.image,
       // The instance time zone first, so a template that sets its own TZ keeps it.
@@ -259,6 +259,7 @@ export class ServiceManager {
   }
 
   async destroy(service: ServiceRecord, removeData: boolean): Promise<void> {
+    await this.ctx.liveCopies.forget(service).catch((error: unknown) => this.ctx.logger.warn('The live copy of a deleted database is still on its server', { serviceId: service.id, error: errorMessage(error) }));
     try {
       const docker = await this.ctx.connections.docker(service.serverId);
       await docker.removeContainer(service.containerName, { force: true });
