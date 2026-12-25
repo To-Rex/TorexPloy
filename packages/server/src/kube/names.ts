@@ -41,6 +41,26 @@ export function pullSecret(app: { id: string; slug: string }): string {
   return `${kubeName(app)}-pull`;
 }
 
+/** The claim of a volume's disk, and its name in the pod: from the volume's id, since its own name may hold what a cluster does not take. */
+export function diskClaim(volume: { id: string }): string {
+  return volume.id.toLowerCase().replaceAll('_', '-');
+}
+
+/** What a volume asks for when it names no size. */
+export const DISK_GB = 10;
+
+/** A volume of an application as its cluster has it: a claim for a disk, and where the pods see it. */
+export interface KubeDisk {
+  claim: string;
+  mountPath: string;
+  sizeGb: number;
+}
+
+/** The size is asked for once, when the disk is made. */
+export function kubeDisks(stores: { volumes: { listForApplication(id: string): { id: string; mountPath: string; sizeGb: number | null }[] } }, app: { id: string }): KubeDisk[] {
+  return stores.volumes.listForApplication(app.id).map((volume) => ({ claim: diskClaim(volume), mountPath: volume.mountPath, sizeGb: volume.sizeGb ?? DISK_GB }));
+}
+
 /** Where the proxy finds an application; a pod's search path completes the name whatever the cluster domain is. */
 export function upstreamHost(app: { id: string; slug: string; projectId: string }): string {
   return `${kubeName(app)}.${projectNamespace(app.projectId)}.svc`;

@@ -19,8 +19,9 @@ import type { Logger } from '../lib/logger.ts';
 import type { ConnectionManager } from '../servers/connections.ts';
 import type { ApplicationRecord, ServerRecord, Stores } from '../store/index.ts';
 import { KubeError, kubePath, type KubeClient } from './client.ts';
-import { ANNOTATION_HASH, APP_CONTAINER, APP_PORT_NAME, ISOLATION_POLICY, SYSTEM_NAMESPACE, appLabels, envSecret, expandSafe, kubeName, managedLabels, projectNamespace, pullSecret, servicePortName } from './names.ts';
+import { ANNOTATION_HASH, APP_CONTAINER, APP_PORT_NAME, ISOLATION_POLICY, SYSTEM_NAMESPACE, appLabels, envSecret, expandSafe, kubeName, managedLabels, projectNamespace, pullSecret, servicePortName, type KubeDisk } from './names.ts';
 import { podProblem, readPod } from './podstate.ts';
+import { isDefaultClass } from './proxy.ts';
 import type { KubePod } from './types.ts';
 
 /** How long a rollout may go without progress beyond the health check's own time; `progressDeadlineSeconds` and the wait share it. A backstop only. */
@@ -36,6 +37,12 @@ const LOG_TIMEOUT_MS = 10_000;
 const TEMPLATE_HASH = 'pod-template-hash';
 /** The label every node carries with its architecture, in Go's words. */
 const ARCH_LABEL = 'kubernetes.io/arch';
+const HOST_LABEL = 'kubernetes.io/hostname';
+/**
+ * A new disk belongs to root on most storage classes, and an application may run as anybody: one with nothing in it
+ * is opened to all, as the disks of k3s are. One that holds files is left as it is, owners and all.
+ */
+const OPEN_DISKS = 'for disk in /disks/*; do [ -n "$(find "$disk" -mindepth 1 -maxdepth 1 ! -name lost+found | head -n 1)" ] || chmod 0777 "$disk" || true; done';
 
 export interface KubePull {
   serverAddress: string;
@@ -56,9 +63,12 @@ export interface KubeDeployInput {
   /** In Go's words; set for an image the panel built. */
   arch: string | null;
   pull: KubePull | null;
+  disks: KubeDisk[];
   /** What runs now, if anything. */
   activeDeploymentId: string | null;
   activePort: number | null;
+  /** The login the version that runs now pulls with: it stays beside the new one until the rollout is over, and alone after one that failed. */
+  activePull: KubePull | null;
   log: (line: string) => void;
   signal: AbortSignal;
 }
@@ -108,12 +118,15 @@ function atLeast(version: string | undefined, major: number, minor: number): boo
   return match !== null && (Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor));
 }
 
-function dockerConfig(pull: KubePull): string {
-  return JSON.stringify({ auths: { [pull.serverAddress]: { username: pull.username, password: pull.password, auth: base64(`${pull.username}:${pull.password}`) } } });
+/** A later login for the same registry replaces an earlier one. */
+function dockerConfig(pulls: KubePull[]): string {
+  return JSON.stringify({ auths: Object.fromEntries(pulls.map((pull) => [pull.serverAddress, { username: pull.username, password: pull.password, auth: base64(`${pull.username}:${pull.password}`) }])) });
 }
 
-function deploymentBody(input: KubeDeployInput, replicas: number): DeploymentBody {
-  const { app, deploymentId, port } = input;
+const present = (...pulls: (KubePull | null)[]): KubePull[] => pulls.filter((pull) => pull !== null);
+
+function deploymentBody(input: KubeDeployInput, replicas: number, helperImage: string): DeploymentBody {
+  const { app, deploymentId, port, disks } = input;
   const version = input.server.kubeInfo?.version;
   const labels = { ...appLabels(app, input.teamId), [LABEL_DEPLOYMENT]: deploymentId };
   const cpuMilli = app.cpuLimit === null ? null : Math.round(app.cpuLimit * 1000);
@@ -135,6 +148,7 @@ function deploymentBody(input: KubeDeployInput, replicas: number): DeploymentBod
       ...(cpuMilli === null && app.memoryLimitMb === null ? {} : { limits: { ...(cpuMilli === null ? {} : { cpu: `${cpuMilli}m` }), ...(app.memoryLimitMb === null ? {} : { memory: `${app.memoryLimitMb}Mi` }) } }),
     },
     securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'], add: APP_CAPABILITIES } },
+    ...(disks.length === 0 ? {} : { volumeMounts: disks.map((disk) => ({ name: disk.claim, mountPath: disk.mountPath })) }),
     ...(port === null
       ? {}
       : {
@@ -167,8 +181,27 @@ function deploymentBody(input: KubeDeployInput, replicas: number): DeploymentBod
           shareProcessNamespace: true,
           terminationGracePeriodSeconds: STOP_TIMEOUT_SEC,
           securityContext: { seccompProfile: { type: 'RuntimeDefault' } },
-          // Soft: replicas go to different nodes where there are some. From 1.27 on each version is spread by itself, or the old pods would decide where the new ones go.
-          topologySpreadConstraints: [{ maxSkew: 1, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'ScheduleAnyway', labelSelector: { matchLabels: { [LABEL_APP]: app.id } }, ...(atLeast(version, 1, 27) ? { matchLabelKeys: [TEMPLATE_HASH] } : {}) }],
+          ...(disks.length === 0
+            ? // Soft: replicas go to different nodes where there are some. From 1.27 on each version is spread by itself, or the old pods would decide where the new ones go.
+              { topologySpreadConstraints: [{ maxSkew: 1, topologyKey: HOST_LABEL, whenUnsatisfiable: 'ScheduleAnyway', labelSelector: { matchLabels: { [LABEL_APP]: app.id } }, ...(atLeast(version, 1, 27) ? { matchLabelKeys: [TEMPLATE_HASH] } : {}) }] }
+            : {
+                // A disk is on one node at a time: every pod goes where the others are, the new version beside the old one while it takes over.
+                // Soft, so that a node that died does not hold on to the pods that replace its own.
+                // shortcut: a disk is asked for as ReadWriteOnce, so replicas share a node; ask for ReadWriteMany when a cluster with shared storage wants them apart
+                affinity: { podAffinity: { preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, podAffinityTerm: { topologyKey: HOST_LABEL, labelSelector: { matchLabels: { [LABEL_APP]: app.id } } } }] } },
+                volumes: disks.map((disk) => ({ name: disk.claim, persistentVolumeClaim: { claimName: disk.claim } })),
+                initContainers: [
+                  {
+                    name: 'disks',
+                    image: helperImage,
+                    imagePullPolicy: 'IfNotPresent',
+                    command: expandSafe(['sh', '-c', OPEN_DISKS]),
+                    securityContext: { runAsUser: 0, allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } },
+                    resources: { requests: { cpu: '10m', memory: '16Mi' } },
+                    volumeMounts: disks.map((disk) => ({ name: disk.claim, mountPath: `/disks/${disk.claim}` })),
+                  },
+                ],
+              }),
           ...(input.pull === null ? {} : { imagePullSecrets: [{ name: pullSecret(app) }] }),
           ...(input.arch === null ? {} : { nodeSelector: { [ARCH_LABEL]: input.arch } }),
           containers: [container],
@@ -183,10 +216,13 @@ export class KubeWorkloads {
   private readonly connections: ConnectionManager;
   private readonly logger: Logger;
   private readonly pollMs: number;
+  /** The proxy's image, which every cluster pulls anyway: what opens a new disk runs from it. */
+  private readonly helperImage: string;
 
   constructor(deps: { stores: Stores; connections: ConnectionManager; config: AppConfig; logger: Logger; pollMs?: number }) {
     this.stores = deps.stores;
     this.connections = deps.connections;
+    this.helperImage = deps.config.proxyImage;
     this.logger = deps.logger.child({ component: 'kube-workloads' });
     this.pollMs = deps.pollMs ?? POLL_MS;
   }
@@ -205,7 +241,7 @@ export class KubeWorkloads {
     const running = live?.spec?.replicas ?? 0;
     // The autoscaler owns the count while it runs; a stopped application (0) starts again with its own.
     const replicas = most !== null && running > 0 ? Math.min(Math.max(running, app.replicas), most) : app.replicas;
-    const body = deploymentBody(input, replicas);
+    const body = deploymentBody(input, replicas, this.helperImage);
     signal.throwIfAborted();
 
     try {
@@ -217,8 +253,9 @@ export class KubeWorkloads {
         // Only the project's own pods and the proxy reach a pod.
         spec: { podSelector: {}, policyTypes: ['Ingress'], ingress: [{ from: [{ podSelector: {} }, { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': SYSTEM_NAMESPACE } } }] }] },
       });
-      // A login the new version does not need goes only once it runs: the version that returns after a failure pulls with it.
-      if (input.pull !== null) await this.writePull(client, app, teamId, input.pull);
+      // The login of the version that runs stays beside the new one until the new one serves: its pods may still have to pull.
+      if (input.pull !== null) await this.writePull(client, app, teamId, present(input.activePull, input.pull));
+      await this.writeDisks(client, app, teamId, input.disks);
       await client.apply(core(namespace, 'secrets', envSecret(app, deploymentId)), {
         apiVersion: 'v1',
         kind: 'Secret',
@@ -238,8 +275,8 @@ export class KubeWorkloads {
       // An abort arrives here as the reason the caller gave it.
       throw error;
     }
-    // Not a reason to fail what runs: the reconciler's own look removes it too.
-    if (input.pull === null) await this.writePull(client, app, teamId, null).catch(() => undefined);
+    // Not a reason to fail what runs: the reconciler's own look does the same.
+    await this.writePull(client, app, teamId, present(input.pull)).catch(() => undefined);
   }
 
   /** Applies the Service again: the active port and the ports of the application's domains. Nothing for a worker or without an active deployment. */
@@ -289,10 +326,16 @@ export class KubeWorkloads {
   async refreshPull(app: ApplicationRecord, pull: KubePull | null): Promise<void> {
     const client = await this.connections.kube(app.serverId);
     try {
-      await this.writePull(client, app, app.teamId, pull);
+      await this.writePull(client, app, app.teamId, present(pull));
     } catch (error) {
       if (!isGone(error)) throw error;
     }
+  }
+
+  /** Removes the disk of a volume, with everything on it. The cluster waits with that until no pod has it mounted. */
+  async removeDisk(app: ApplicationRecord, claim: string): Promise<void> {
+    const client = await this.connections.kube(app.serverId);
+    await client.delete(core(projectNamespace(app.projectId), 'persistentvolumeclaims', claim));
   }
 
   /**
@@ -374,15 +417,37 @@ export class KubeWorkloads {
     return { ...rest, template: { ...kept, metadata: { ...kept.metadata, labels } } };
   }
 
-  private async writePull(client: KubeClient, app: ApplicationRecord, teamId: string, pull: KubePull | null): Promise<void> {
+  /**
+   * A disk for every volume that has none yet. One that is there is never written again: a claim cannot change,
+   * and what is on it is the application's.
+   */
+  private async writeDisks(client: KubeClient, app: ApplicationRecord, teamId: string, disks: KubeDisk[]): Promise<void> {
+    const namespace = projectNamespace(app.projectId);
+    let classes: { items?: { metadata?: { annotations?: Record<string, string> } }[] } | null | undefined;
+    for (const disk of disks) {
+      const path = core(namespace, 'persistentvolumeclaims', disk.claim);
+      if ((await client.get(path)) !== null) continue;
+      // Without a class that is the default, the claim would wait for ever and the pods with it.
+      classes ??= await client.get(kubePath('apis', 'storage.k8s.io', 'v1', 'storageclasses'));
+      if (!(classes?.items ?? []).some(isDefaultClass)) throw failure('no_storage_class', 'The cluster has no default storage class, so it has no disk to give the application for its volumes');
+      await client.apply(path, {
+        apiVersion: 'v1',
+        kind: 'PersistentVolumeClaim',
+        metadata: { name: disk.claim, namespace, labels: { ...appLabels(app, teamId), [LABEL_ROLE]: 'volume' } },
+        spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: `${disk.sizeGb}Gi` } } },
+      });
+    }
+  }
+
+  private async writePull(client: KubeClient, app: ApplicationRecord, teamId: string, pulls: KubePull[]): Promise<void> {
     const namespace = projectNamespace(app.projectId);
     const path = core(namespace, 'secrets', pullSecret(app));
     const live = await client.get<Labelled>(path);
-    if (pull === null) {
+    if (pulls.length === 0) {
       if (live !== null) await client.delete(path);
       return;
     }
-    const config = dockerConfig(pull);
+    const config = dockerConfig(pulls);
     const hash = sha256(config);
     if (live?.metadata?.annotations?.[ANNOTATION_HASH] === hash && live.metadata.labels?.[LABEL_APP] === app.id) return;
     await client.apply(path, {
@@ -545,6 +610,8 @@ export class KubeWorkloads {
         spec: { ...body.spec, template: remembered.template, strategy: remembered.strategy, replicas: remembered.replicas },
       });
       await client.delete(core(namespace, 'secrets', envSecret(app, input.deploymentId)));
+      // Its pods pull with the login of their own image, not with the one of the version that failed.
+      await this.writePull(client, app, input.teamId, present(input.activePull));
       log('The previous version was put back');
     } catch (error) {
       // The reconciler finds a Deployment that is not the active one and deploys that again.

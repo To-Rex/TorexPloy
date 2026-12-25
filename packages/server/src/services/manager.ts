@@ -15,6 +15,7 @@
  * as it takes to hard-link every file, and the links are read while it goes
  * on working. A restore unpacks beside the data and swaps the two by name.
  */
+import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -342,7 +343,10 @@ export class ServiceManager {
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const size = await this.dumpToFile(service, path);
-      stores.backups.finish(record.id, { status: 'succeeded', filePath: fileName, sizeBytes: size });
+      // Of the file as it lies on the disk: a restore refuses one that is no longer this.
+      const hash = createHash('sha256');
+      await pipeline(createReadStream(path), hash);
+      stores.backups.finish(record.id, { status: 'succeeded', filePath: fileName, sizeBytes: size, sha256: hash.digest('hex') });
       await this.uploadBackup(service, record.id, path, size, fileName);
       await this.pruneBackups(service);
       if (record.trigger === 'schedule') this.checks = this.checks.then(() => this.checkBackup(service, record.id));
@@ -419,7 +423,7 @@ export class ServiceManager {
     if (backup.status !== 'succeeded') throw new AppError('bad_request', 'This backup cannot be restored');
     const source = await this.openBackup(service, backup);
     if (source === null || source.size === null) throw new AppError('bad_request', 'The backup file is no longer available on the server or in S3');
-    await this.restoreStream(service, source.stream as AsyncIterable<Buffer>, source.size);
+    await this.restoreStream(service, source.stream as AsyncIterable<Buffer>, source.size, backup.sha256);
   }
 
   /**
@@ -494,15 +498,30 @@ export class ServiceManager {
     });
   }
 
-  /** Hand a dump of `size` bytes to the container and run the engine's restore command on it (restores and imports). */
-  async restoreStream(service: ServiceRecord, stream: AsyncIterable<Buffer>, size: number): Promise<void> {
+  /**
+   * Hand a dump of `size` bytes to the container and run the engine's restore command on it (restores and imports).
+   * With `sha256`, the bytes that arrived must be the ones the backup was saved with, or the engine is never asked:
+   * not every engine notices a damaged file (ClickHouse attaches the parts of one without reading them).
+   */
+  async restoreStream(service: ServiceRecord, stream: AsyncIterable<Buffer>, size: number, sha256: string | null = null): Promise<void> {
     const spec = catalogEntry(service.type).backup;
     if (spec === null) throw new AppError('bad_request', 'This service type does not support restore');
     const docker = await this.ctx.connections.docker(service.serverId);
     if (spec.files === true) return this.restoreFiles(service, docker, stream);
     const name = `ploy-restore.${spec.extension}${spec.gzip ? '.gz' : ''}`;
-    const archive = tarSingleFile(name, size, stream);
+    const hash = createHash('sha256');
+    const seen = (async function* () {
+      for await (const chunk of stream) {
+        hash.update(chunk);
+        yield chunk;
+      }
+    })();
+    const archive = tarSingleFile(name, size, seen);
     await docker.putArchive(service.containerName, '/tmp', Readable.from(archive), { timeoutMs: TRANSFER_TIMEOUT_MS });
+    if (sha256 !== null && hash.digest('hex') !== sha256) {
+      await docker.exec(service.containerName, ['rm', '-f', `/tmp/${name}`]).catch(() => undefined);
+      throw new AppError('bad_request', 'Restore failed: the backup file is damaged (it is no longer what was saved), and nothing was changed', { params: { reason: 'backup_damaged' } });
+    }
     const result = await docker.exec(service.containerName, spec.restore(service.credentials, `/tmp/${name}`), { timeoutMs: TRANSFER_TIMEOUT_MS });
     await docker.exec(service.containerName, ['rm', '-f', `/tmp/${name}`]).catch(() => undefined);
     if (result.exitCode !== 0) {

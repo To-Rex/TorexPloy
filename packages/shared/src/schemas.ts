@@ -632,6 +632,8 @@ export const createVolumeSchema = z.object({
     .refine((value) => !['/', '/proc', '/sys', '/dev', '/etc', '/bin', '/usr', '/lib'].includes(value.replace(/\/$/, '') || '/'), {
       message: 'This path cannot be used as a mount point',
     }),
+  /** For an application on a Kubernetes cluster: how large a disk is asked of it. A volume on a Docker server has no size. */
+  sizeGb: z.int().min(1).max(16_384).optional(),
 });
 export type CreateVolumeInput = z.infer<typeof createVolumeSchema>;
 

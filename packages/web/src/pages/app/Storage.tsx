@@ -192,7 +192,8 @@ function BackupPolicy({ app, volume }: { app: ApplicationDto; volume: VolumeDto 
           {m.s3.noneYet} <Link to="/settings/storage">{m.s3.addFirst}</Link>
         </p>
       )}
-      <Switch checked={draft.pause} onChange={(pause) => setDraft({ ...draft, pause })} label={s.pause} hint={s.pauseHint} />
+      {/* A cluster cannot freeze pods: there the copy is always taken while the application runs. */}
+      {app.serverKind !== 'kubernetes' && <Switch checked={draft.pause} onChange={(pause) => setDraft({ ...draft, pause })} label={s.pause} hint={s.pauseHint} />}
       {dirty && (
         <div className="backup-policy__foot">
           <span>{m.common.unsavedChanges}</span>
@@ -282,6 +283,7 @@ function VolumeRow({ app, volume, onBackups }: { app: ApplicationDto; volume: Vo
         <div className="volume__title">
           {volume.name}
           <code>{volume.mountPath}</code>
+          {volume.sizeGb !== null && <span className="faint tabular">{formatBytes(volume.sizeGb * 1024 ** 3, 0)}</span>}
         </div>
         <div className="volume__meta">
           {last === null ? (
@@ -340,9 +342,12 @@ export function VolumesCard({ app }: { app: ApplicationDto }) {
   const [open, setOpen] = useState<string | null>(null);
   const [name, setName] = useState('data');
   const [mountPath, setMountPath] = useState('/app/data');
+  // On a cluster a volume is a disk, and a disk has a size.
+  const cluster = app.serverKind === 'kubernetes';
+  const [sizeGb, setSizeGb] = useState('10');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const invalidate = [keys.appPart(app.id, 'volumes'), keys.app(app.id)];
-  const add = useAction((input: { name: string; mountPath: string }) => api.post(`/api/applications/${app.id}/volumes`, input), {
+  const add = useAction((input: { name: string; mountPath: string; sizeGb?: number }) => api.post(`/api/applications/${app.id}/volumes`, input), {
     success: m.storage.added,
     invalidate,
     inlineValidation: true,
@@ -356,7 +361,7 @@ export function VolumesCard({ app }: { app: ApplicationDto }) {
       id="adv-volumes"
       icon={<HardDrive />}
       title={m.storage.title}
-      description={m.storage.hint}
+      description={cluster ? m.kube.app.volumesHint : m.storage.hint}
       actions={
         <Button icon={<Plus />} onClick={() => setAdding(true)}>
           {m.storage.add}
@@ -381,7 +386,7 @@ export function VolumesCard({ app }: { app: ApplicationDto }) {
         onClose={() => setAdding(false)}
         title={m.storage.add}
         onSubmit={() => {
-          const result = validate(m, createVolumeSchema, { name, mountPath });
+          const result = validate(m, createVolumeSchema, { name, mountPath, ...(cluster ? { sizeGb: Number(sizeGb) } : {}) });
           if (result.errors !== null) {
             setErrors(result.errors);
             return;
@@ -405,6 +410,11 @@ export function VolumesCard({ app }: { app: ApplicationDto }) {
           <Field label={m.storage.mountPath} hint={m.storage.mountPathHint} error={errors.mountPath}>
             <AffixInput mono value={mountPath} onChange={(event) => setMountPath(event.target.value)} spellCheck={false} />
           </Field>
+          {cluster && (
+            <Field label={m.kube.app.diskSize} hint={m.kube.app.diskSizeHint} error={errors.sizeGb}>
+              <AffixInput type="number" min={1} max={16384} after="GB" value={sizeGb} onChange={(event) => setSizeGb(event.target.value)} />
+            </Field>
+          )}
         </div>
       </Dialog>
     </Card>

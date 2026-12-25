@@ -302,7 +302,7 @@ add('POST', '/api/services/:id/storage/backup-destination', 'admin', 'Register t
 area = 'servers';
 add('GET', '/api/servers', 'viewer', 'Servers: the local host, SSH servers and Kubernetes clusters (kind "kubernetes"), with status and resources');
 add('POST', '/api/servers', 'admin', 'Add a server reached over SSH', { body: createServerSchema, undo: { kind: 'delete', path: '/api/servers/{id}' } });
-add('POST', '/api/servers/kubernetes', 'admin', 'Add a Kubernetes cluster by its kubeconfig. A cluster runs web and worker applications only; databases, Compose, volumes and cron jobs stay on Docker servers', {
+add('POST', '/api/servers/kubernetes', 'admin', 'Add a Kubernetes cluster by its kubeconfig. A cluster runs web and worker applications, with their volumes and cron jobs; databases, Compose and templates stay on Docker servers', {
   body: createKubeServerSchema,
   undo: { kind: 'delete', path: '/api/servers/{id}' },
 });

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
-import { KUBE_ACCESS_SCRIPT, type ApplicationDto, type AppMetricPoint, type ContainerDto, type DeploymentDto, type HostMetricPoint, type ServerDto } from '../../packages/shared/src/index.ts';
+import { KUBE_ACCESS_SCRIPT, type ApplicationDto, type AppMetricPoint, type ContainerDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceDto, type VolumeBackupDto, type VolumeDto } from '../../packages/shared/src/index.ts';
 import { api, create, deployed, docker, loggedErrors, PANEL, session, step, terminal, until, uploadNode } from './panel.ts';
 
 /** The release the panel installs on a machine (`PLOY_K3S_VERSION`), as the image of the same build. */
@@ -104,6 +104,14 @@ async function nodeApp(project: string, server: ServerDto, name: string): Promis
   return { app, first };
 }
 
+/** A command in a pod of the application that runs and is not on its way out. */
+function inPod(app: ApplicationDto, command: string): string {
+  const { items } = JSON.parse(kubectl('get', 'pods', '-A', '-l', `ploy.app=${app.id}`, '-o', 'json')) as { items: { metadata: { name: string; namespace: string; deletionTimestamp?: string }; status: { phase: string } }[] };
+  const pod = items.find((entry) => entry.metadata.deletionTimestamp === undefined && entry.status.phase === 'Running');
+  assert.ok(pod, `no pod of ${app.name} runs`);
+  return kubectl('-n', pod.metadata.namespace, 'exec', pod.metadata.name, '--', 'sh', '-c', command);
+}
+
 const restarted = async (app: ApplicationDto): Promise<DeploymentDto> => deployed(app, (await api<DeploymentDto>('POST', `/api/applications/${app.id}/restart`)).id);
 
 /** Type one line into a terminal of the application and leave: for a command that ends the container it runs in. */
@@ -146,7 +154,7 @@ async function logLines(app: ApplicationDto, wanted: RegExp): Promise<string> {
 // ---------------------------------------------------------------------------
 
 /** A cluster that exists already, added by a kubeconfig of the panel's own account on it. */
-async function pasted(project: string, registry: string): Promise<void> {
+async function pasted(project: string, registry: string, local: ServerDto): Promise<void> {
   const kubeconfig = await step('A: a cluster of two nodes is up, and gives the panel an account of its own', async () => {
     await until('both nodes', 240, () => kubectl('get', 'nodes', '-o', 'jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{end}') === 'TrueTrue');
     // k3s reports ready before its add-ons run: the storage class and the metrics API come a minute later.
@@ -183,6 +191,56 @@ async function pasted(project: string, registry: string): Promise<void> {
     await logLines(web, /GET \/ HTTP/);
     const { exit } = await terminal(web, ['echo live-$((40 + 2))\n'], /live-42/);
     assert.equal(exit, 7);
+  });
+
+  await step('A: a volume is a disk of the cluster: its files outlive the pods, and a backup brings them back with their owners and permissions', async () => {
+    const app = await imageApp(project, cluster, 'files');
+    const volume = await api<VolumeDto>('POST', `/api/applications/${app.id}/volumes`, { name: 'data', mountPath: '/data', sizeGb: 1 });
+    assert.equal(volume.sizeGb, 1);
+    await deployed(app, (await api<DeploymentDto>('POST', `/api/applications/${app.id}/deploy`, {})).id);
+    const state = 'cd /data && stat -c "%n %u:%g %a" . in in/note && cat in/note && readlink in/link';
+    await until('a pod with the disk', 120, () => inPod(app, 'cd /data && mkdir -p in && echo kept > in/note && ln -sf note in/link && chown -R 1000:1001 . && chmod 750 in && chmod 640 in/note && echo done') === 'done');
+    const before = inPod(app, state);
+    // New pods, the same disk.
+    await restarted(app);
+    assert.equal(await until('the files in the new pod', 120, () => inPod(app, state)), before);
+
+    const path = `/api/applications/${app.id}/volumes/${volume.id}`;
+    const backup = await api<VolumeBackupDto>('POST', `${path}/backups`);
+    const saved = await until('the backup', 240, async () => {
+      const entry = (await api<VolumeBackupDto[]>('GET', `${path}/backups`)).find((candidate) => candidate.id === backup.id);
+      if (entry?.status === 'failed') console.error(`The backup says: ${entry.errorMessage}`);
+      return entry?.status === 'succeeded' && entry;
+    });
+    inPod(app, 'rm -rf /data/in && echo later > /data/later');
+    // Refused while the deployment above still retires the previous pods.
+    await until('the restore', 120, async () => (await api('POST', `${path}/backups/${backup.id}/restore`), true));
+    assert.equal(await until('the files', 240, () => inPod(app, state)), before);
+    assert.equal(inPod(app, 'ls /data'), 'in');
+    assert.equal(kubectl('get', 'pods', '-A', '-l', 'ploy.role=volume-helper', '-o', 'name'), '', 'the pods that read and wrote the disk are gone');
+
+    await api('DELETE', `/api/applications/${app.id}?removeData=true`);
+    await until('its disk to go', 180, () => kubectl('get', 'pvc', '-A', '-l', `ploy.app=${app.id}`, '-o', 'name') === '');
+    return `${saved.sizeBytes} bytes saved`;
+  });
+
+  await step('A: a database on this machine is linked to an application on the cluster over its public port', async () => {
+    const service = await api<ServiceDto>('POST', `/api/projects/${project}/services`, { type: 'redis', name: 'cache', serverId: local.id });
+    const up = async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running';
+    await until('Redis', 180, up);
+    const link = () => api('POST', `/api/applications/${web.id}/links`, { serviceId: service.id, prefix: '' });
+    // Its name in the project's network means nothing inside a cluster.
+    await assert.rejects(link(), /service_private/);
+    await api('PATCH', `/api/services/${service.id}`, { publicPort: 16379 });
+    await until('Redis on its public port', 180, up);
+    // Where the panel could not learn its own public address, there is nothing a cluster could be told.
+    if ((await api<ServerDto>('GET', `/api/servers/${local.id}`)).publicIp === null) return 'skipped: this machine has no public address';
+    await link();
+    await restarted(web);
+    const address = await api<ServerDto>('GET', `/api/servers/${local.id}`);
+    assert.equal(await until('the address in the pod', 120, () => inPod(web, 'echo "$REDIS_HOST:$REDIS_PORT"')), `${address.publicIp}:16379`);
+    await assert.rejects(api('PATCH', `/api/services/${service.id}`, { publicPort: null }), /service_linked/);
+    return undefined;
   });
 
   const { app: node, first } = await step('A: an application is built from an archive here, pushed to the registry and pulled by the nodes', async () => {
@@ -321,6 +379,22 @@ async function installed(project: string, registry: string): Promise<void> {
     assert.equal(new Set(list.map((container) => container.node)).size, 2, `on ${list.map((container) => container.node).join(', ')}`);
     assert.match(visit(cluster, 'machine.kube.example.com'), /^built v\d+/);
   });
+
+  await step('B: the panel starts the k3s agent of the joined machine again, which is what renews its certificates', async () => {
+    const k3s = (...args: string[]): string => docker('exec', MACHINES[0]!, 'k3s', 'kubectl', ...args);
+    const joined = (await api<ServerDto>('GET', `/api/servers/${cluster.id}`)).kubernetes!.nodes.find((entry) => !entry.controlPlane)!.name;
+    const since = (): string => docker('exec', MACHINES[1]!, 'systemctl', 'show', 'k3s-agent', '-p', 'ActiveEnterTimestampMonotonic', '--value');
+    const marked = (): string => k3s('get', 'node', joined, '-o', 'jsonpath={.metadata.annotations.ploy\\.agent-started}');
+    const before = since();
+    // What the panel would find ten months after the machine joined.
+    k3s('annotate', 'node', joined, 'ploy.agent-started=2020-01-01T00:00:00Z', '--overwrite');
+    await until('the agent to be started again', 300, () => since() !== before && !marked().startsWith('2020'));
+    await until('both nodes to be ready', 180, async () => ((await api<ServerDto>('GET', `/api/servers/${cluster.id}`)).kubernetes?.nodes ?? []).filter((entry) => entry.ready).length === 2);
+    // The pods on it never stopped.
+    await running(app, 2);
+    assert.match(visit(cluster, 'machine.kube.example.com'), /^built v\d+/);
+    assert.equal(k3s('-n', 'torexploy', 'get', 'pods', '-l', 'ploy.role=agent-renew', '-o', 'name'), '', 'the pod that did it is gone');
+  });
 }
 
 await step('the panel answers and is set up', async () => {
@@ -328,11 +402,11 @@ await step('the panel answers and is set up', async () => {
   await api('POST', '/api/setup', { name: 'Live', email: 'live@example.com', password: randomBytes(18).toString('base64url'), teamName: 'Live' });
 });
 // Its Docker builds the images and pushes them to the registry.
-await step('this machine becomes the first server', () => until('the local server', 180, async () => (await api<ServerDto[]>('GET', '/api/servers')).find((server) => server.status === 'ready' && server.proxy?.running === true)));
+const local = await step('this machine becomes the first server', () => until('the local server', 180, async () => (await api<ServerDto[]>('GET', '/api/servers')).find((server) => server.status === 'ready' && server.proxy?.running === true)));
 const project = await api<{ id: string }>('POST', '/api/projects', { name: 'Kube' });
 const registry = await step('a registry with a password is connected', () => api<{ id: string }>('POST', '/api/registries', { name: 'live', serverAddress: REGISTRY, username: 'live', password: REGISTRY_SECRET }));
 
-await Promise.all([pasted(project.id, registry.id), installed(project.id, registry.id)]);
+await Promise.all([pasted(project.id, registry.id, local), installed(project.id, registry.id)]);
 
 await step('nothing was logged as an error', async () => {
   assert.deepEqual(loggedErrors(), []);

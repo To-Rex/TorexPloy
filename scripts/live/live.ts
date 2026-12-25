@@ -3,7 +3,10 @@
  * terminal, an archive of hundreds of megabytes. The unit tests use stand-ins for all of these.
  *
  * Expects a freshly installed panel (`sudo sh deploy/install.sh`) on this machine, and creates what it needs:
- *   node scripts/live/live.ts            LIVE_SERVERS=3  LIVE_UPLOAD_MB=300
+ *   node scripts/live/live.ts [part]     LIVE_SERVERS=3  LIVE_UPLOAD_MB=300
+ * Without a part it is one story from the first step to the last. A part is a piece of it that stands alone, so that
+ * three machines tell it side by side in a third of the time: `one` (what a single machine does: builders, TorexAi,
+ * backups), `fleet` (servers over SSH, and one of them dying) and `panel` (the panel's own machine dying).
  * It sets up the administrator, so it is for a throwaway machine (CI), never for a panel in use.
  */
 import { execFile, execFileSync } from 'node:child_process';
@@ -17,6 +20,12 @@ const SERVERS = Number(process.env.LIVE_SERVERS ?? 3);
 const UPLOAD_MB = Number(process.env.LIVE_UPLOAD_MB ?? 300);
 const DATA = '/var/lib/torexploy';
 const PASSWORD = randomBytes(18).toString('base64url');
+const PARTS = ['one', 'fleet', 'panel'];
+const PART = process.argv[2] ?? 'all';
+assert.ok(PART === 'all' || PARTS.includes(PART), `A part is one of ${PARTS.join(', ')}, not ${PART}`);
+const on = (...parts: string[]): boolean => PART === 'all' || parts.includes(PART);
+/** A step of one part of the story. Elsewhere it is skipped, and what it would have given is asked for only by steps that are skipped as well. */
+const stepOf = <T>(part: string, name: string, run: () => Promise<T>): Promise<T> => (on(part) ? step(name, run) : Promise.resolve(undefined as T));
 
 async function imageApp(project: string, server: ServerDto, name: string): Promise<ApplicationDto> {
   const { application: app, deploymentId } = await create(project, { name, serverId: server.id, source: { type: 'image', image: 'nginx:1.27-alpine' }, port: 80 });
@@ -42,6 +51,7 @@ const local = await step('this machine becomes the first server', () => until('t
 const project = await api<{ id: string }>('POST', '/api/projects', { name: 'Live' });
 // A small language model of our own, fetched while the first steps run.
 const modelStarted = new Promise<void>((resolve) => {
+  if (!on('one')) return resolve();
   execFile('docker', ['run', '-d', '--name', 'live-model', '--network', 'ploy', 'ghcr.io/ggml-org/llama.cpp:server', '-hf', 'Qwen/Qwen2.5-0.5B-Instruct-GGUF:q4_k_m', '--alias', 'live', '-c', '8192', '--host', '0.0.0.0', '--port', '8080'], (error) => {
     if (error !== null) console.error(`The model did not start: ${error.message}`);
     resolve();
@@ -54,7 +64,7 @@ const web = await step('an image is deployed and answers through the proxy', asy
   return app;
 });
 
-await step('a terminal opens over WebSocket, resizes and reports the exit code', async () => {
+await stepOf('one', 'a terminal opens over WebSocket, resizes and reports the exit code', async () => {
   const { exit } = await terminal(web, ['echo live-$((40 + 2))\n'], /live-42/);
   assert.equal(exit, 7);
 });
@@ -68,12 +78,12 @@ async function nodeApp(name: string, server: ServerDto, buildType = 'torex'): Pr
   return app;
 }
 
-await step('a Node application is built from an uploaded archive', async () => {
+await stepOf('one', 'a Node application is built from an uploaded archive', async () => {
   await nodeApp('node', local);
   return until('the built application', 30, () => /^built v\d+/.exec(visit('node.live.example.com', null))?.[0]);
 });
 
-await step('the other builders make the same application run: Railpack, Nixpacks, Heroku and Paketo buildpacks', async () => {
+await stepOf('one', 'the other builders make the same application run: Railpack, Nixpacks, Heroku and Paketo buildpacks', async () => {
   const builders = ['railpack', 'nixpacks', 'heroku', 'paketo'];
   await Promise.all(builders.map((type) => nodeApp(type, local, type)));
   const versions = [];
@@ -83,7 +93,7 @@ await step('the other builders make the same application run: Railpack, Nixpacks
   return versions.join(', ');
 });
 
-await step('TorexAi explains a failed deployment: a real model, over the formats of OpenAI and of Anthropic', async () => {
+await stepOf('one', 'TorexAi explains a failed deployment: a real model, over the formats of OpenAI and of Anthropic', async () => {
   const provider = (kind: string, path: string) => ({ kind, name: kind, baseUrl: `http://live-model:8080${path}`, apiKey: 'none', models: ['live'] });
   // The model comes from other people's servers: when they do not hand it over, this is not the panel's failure.
   const answers = await until('the model', 240, async () => (await modelStarted, docker('exec', CONTROL, 'node', '-e', "fetch('http://live-model:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"), true)).catch(() => false);
@@ -101,7 +111,7 @@ await step('TorexAi explains a failed deployment: a real model, over the formats
   return explained.map((text) => JSON.stringify(text.slice(0, 160))).join(' and ');
 });
 
-await step(`an archive of ${UPLOAD_MB} MB is received`, async () => {
+await stepOf('one', `an archive of ${UPLOAD_MB} MB is received`, async () => {
   const { application: app } = await create(project.id, { name: 'large', serverId: local.id, source: { type: 'upload' }, port: 80 });
   const part = 25;
   const files = Array.from({ length: UPLOAD_MB / part }, (_item, index) => ({ path: `blob-${index}.bin`, data: new Uint8Array(randomBytes(part * 1024 * 1024)) }));
@@ -163,7 +173,7 @@ async function lost({ run }: FilledDatabase, died: number): Promise<string> {
   return `${Math.max(seconds, 0).toFixed(2)} s of writes lost`;
 }
 
-const database = await step('a PostgreSQL backup brings the rows back', async () => {
+const database = await stepOf('one', 'a PostgreSQL backup brings the rows back', async () => {
   const { service, backup, run, count } = await filledDatabase('db', local);
   await run('DELETE FROM live');
   await api('POST', `/api/services/${service.id}/backups/${backup.id}/restore`);
@@ -171,7 +181,7 @@ const database = await step('a PostgreSQL backup brings the rows back', async ()
   return service;
 });
 
-await step('a Redis backup brings the keys back, and what is written after is kept', async () => {
+await stepOf('one', 'a Redis backup brings the keys back, and what is written after is kept', async () => {
   const service = await api<ServiceDto>('POST', `/api/projects/${project.id}/services`, { type: 'redis', name: 'cache', serverId: local.id });
   const running = async () => (await api<ServiceDto>('GET', `/api/services/${service.id}`)).status === 'running';
   await until('Redis', 120, running);
@@ -212,7 +222,7 @@ async function engine(input: { type: string; name: string; version?: string }, s
   };
 }
 
-const objects = await step('a MinIO backup taken while it is written to brings every object back whole, and nothing else', async () => {
+const objects = await stepOf('one', 'a MinIO backup taken while it is written to brings every object back whole, and nothing else', async () => {
   const { service, container, credentials, backUp, restore } = await engine({ type: 'minio', name: 'store' }, local);
   // Its address inside the project's network, which this machine reaches as the host of it.
   const client = (): S3Client => new S3Client({ endpoint: `http://${docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container)}:9000`, region: 'us-east-1', bucket: 'photos', accessKeyId: credentials.username!, secretAccessKey: credentials.password, forcePathStyle: true });
@@ -253,12 +263,13 @@ const objects = await step('a MinIO backup taken while it is written to brings e
   }
   assert.ok(!docker('exec', container, 'ls', '-A', '/data').includes('ploy'), 'nothing of the platform is left on the volume');
   await put('after', Buffer.from('it takes new ones'));
-  return { service, report: `${written - first} objects written meanwhile, the slowest took ${slowest.toFixed(0)} ms, ${listed.length} of them were in the copy` };
-}).then(({ service, report }) => (console.log(`     ${report}`), service));
+  console.log(`     ${written - first} objects written meanwhile, the slowest took ${slowest.toFixed(0)} ms, ${listed.length} of them were in the copy`);
+  return service;
+});
 
 const analytics = await Promise.all(
   ['25.8', '24.8'].map((version) =>
-    step(`a ClickHouse ${version} backup brings tables, views and users back, and a damaged one changes nothing`, async () => {
+    stepOf('one', `a ClickHouse ${version} backup brings tables, views and users back, and a damaged one changes nothing`, async () => {
       const { service, container, backUp, restore } = await engine({ type: 'clickhouse', name: `analytics-${version.replace('.', '-')}`, version }, local);
       const query = (sql: string): string => docker('exec', container, 'clickhouse-client', '--multiquery', '-q', sql);
       const state = (): string => query("SELECT count(), sum(id) FROM app.events; SELECT sum(n) FROM app.totals; SELECT count() FROM system.users WHERE name = 'reader'; SELECT arrayStringConcat(arraySort(groupArray(name)), ' ') FROM system.databases WHERE engine = 'Atomic' AND name != 'system'");
@@ -275,11 +286,8 @@ const analytics = await Promise.all(
       const [file] = execFileSync('sudo', ['sh', '-c', `ls ${DATA}/backups/${service.id}/*.zip`], { encoding: 'utf8' }).trim().split('\n');
       execFileSync('sudo', ['cp', file!, `${file}.whole`]);
       execFileSync('sudo', ['sh', '-c', `printf damaged | dd of=${file} bs=1 seek=$(($(stat -c %s ${file}) / 2)) conv=notrunc status=none`]);
-      await assert.rejects(restore(backup), /Restore failed/).catch((error: unknown) => {
-        // Where the damage fell, for the day it is not noticed.
-        console.error(execFileSync('sudo', ['unzip', '-lv', `${file}.whole`], { encoding: 'utf8' }));
-        throw error;
-      });
+      // Refused by the panel, which knows what the file was when it was saved: ClickHouse itself attaches the parts of a damaged copy without reading them.
+      await assert.rejects(restore(backup), /Restore failed: the backup file is damaged/);
       assert.equal(state(), changed);
       execFileSync('sudo', ['mv', `${file}.whole`, file!]);
       assert.equal(docker('exec', container, 'sh', '-c', 'ls -A /var/lib/clickhouse/backups'), '', 'no copy is left on the volume');
@@ -303,7 +311,7 @@ async function filledVolume(name: string, server: ServerDto, machine: string[]) 
   return { app, path, backup, inside, state, before };
 }
 
-const files = await step('a volume backup brings the files back with their owners and permissions', async () => {
+const files = await stepOf('one', 'a volume backup brings the files back with their owners and permissions', async () => {
   const { path, backup, inside, state, before } = await filledVolume('files', local, []);
   inside('rm -rf /data/in && echo later > /data/later');
   // Refused while the deployment above still retires the previous container.
@@ -313,7 +321,7 @@ const files = await step('a volume backup brings the files back with their owner
   return path;
 });
 
-await step('scheduled backups of the databases, of MinIO and of the volume are restored as a check', async () => {
+await stepOf('one', 'scheduled backups of the databases, of MinIO and of the volume are restored as a check', async () => {
   await api('PATCH', `/api/services/${database.id}`, { backupSchedule: '* * * * *' });
   await api('PATCH', files, { backupSchedule: '* * * * *' });
   // A copy of each engine starts beside it, one after another.
@@ -344,7 +352,7 @@ await step('scheduled backups of the databases, of MinIO and of the volume are r
   return `${((Date.parse(checked.checkedAt!) - Date.parse(checked.finishedAt!)) / 1000).toFixed(0)} s after the backup`;
 });
 
-const machines = await step(`${SERVERS} servers are added over SSH with a password`, async () => {
+const machines = !on('fleet', 'panel') ? [] : await step(`${SERVERS} servers are added over SSH with a password`, async () => {
   docker('build', '-q', '-t', 'live-server', '-f', 'scripts/live/server.Dockerfile', 'scripts/live');
   return Promise.all(
     Array.from({ length: SERVERS }, async (_item, index) => {
@@ -364,7 +372,7 @@ const machines = await step(`${SERVERS} servers are added over SSH with a passwo
   );
 });
 
-const remote = await step('an application runs on every one of them and answers there', () =>
+const remote = machines.length === 0 ? [] : await step('an application runs on every one of them and answers there', () =>
   Promise.all(
     machines.map(async ({ machine, server }, index) => {
       const app = await imageApp(project.id, server, `remote-${index + 1}`);
@@ -374,7 +382,7 @@ const remote = await step('an application runs on every one of them and answers 
   ),
 );
 
-if (machines.length > 0) await step('a server has its application built on another one and receives only the image', async () => {
+if (machines.length > 0) await stepOf('fleet', 'a server has its application built on another one and receives only the image', async () => {
   const { machine, server } = machines[0]!;
   await api('PATCH', `/api/servers/${server.id}`, { buildServerId: local.id });
   const app = await nodeApp('moved', server);
@@ -404,10 +412,10 @@ if (machines.length > 0) await step('a server has its application built on anoth
   return /Moved .*/.exec(log)![0];
 });
 
-if (remote.length > 0) await step('a terminal works through the SSH tunnel', async () => void assert.equal((await terminal(remote[0]!, ['echo far-$((20 + 3))\n'], /far-23/)).exit, 7));
+if (remote.length > 0) await stepOf('fleet', 'a terminal works through the SSH tunnel', async () => void assert.equal((await terminal(remote[0]!, ['echo far-$((20 + 3))\n'], /far-23/)).exit, 7));
 
 const points = async (server: ServerDto): Promise<HostMetricPoint[]> => (await api<{ points: HostMetricPoint[] }>('GET', `/api/servers/${server.id}/metrics?range=1h`)).points;
-await step('every server reports its own load, memory and disk', async () => {
+await stepOf('fleet', 'every server reports its own load, memory and disk', async () => {
   for (const server of [local, ...machines.map((entry) => entry.server)]) {
     await until(`metrics of ${server.name}`, 60, async () => {
       const last = (await points(server)).at(-1);
@@ -416,14 +424,14 @@ await step('every server reports its own load, memory and disk', async () => {
   }
 });
 
-await step('an application whose container is killed comes back', async () => {
+await stepOf('one', 'an application whose container is killed comes back', async () => {
   const name = docker('ps', '--filter', `label=ploy.app=${web.id}`, '--format', '{{.Names}}').split('\n')[0]!;
   docker('rm', '-f', name);
   await until('the page again', 180, () => /Welcome to nginx/.test(visit('web.live.example.com', null)));
 });
 
 if (machines.length > 1) {
-  await step('a server that stops answering goes offline, the others are not held up, and it returns', async () => {
+  await stepOf('fleet', 'a server that stops answering goes offline, the others are not held up, and it returns', async () => {
     const [dead, ...alive] = machines;
     docker('pause', dead!.machine);
     const paused = Date.now();
@@ -445,7 +453,7 @@ if (machines.length > 1) {
 const at = machines.map((entry) => entry.machine);
 let moved: FilledDatabase | undefined;
 if (machines.length > 1) {
-  await step('a server dies: its applications, database and files start on its standby server, and it returns without them', async () => {
+  await stepOf('fleet', 'a server dies: its applications, database and files start on its standby server, and it returns without them', async () => {
     const [dead, spare] = machines as [(typeof machines)[number], (typeof machines)[number]];
     const there = ['exec', spare.machine, 'docker'];
     const inDead = ['exec', dead.machine, 'docker'];
@@ -484,7 +492,7 @@ if (machines.length > 1) {
     return `a live copy was ready in ${copied} s; everything had moved ${after} s after it died, the pages answered after ${back} s, ${missing}`;
   });
 
-  await step('the database that moved gets a live copy on the first server, which catches up after it was away', async () => {
+  await stepOf('fleet', 'the database that moved gets a live copy on the first server, which catches up after it was away', async () => {
     const [first, now] = machines as [(typeof machines)[number], (typeof machines)[number]];
     const asked = Date.now();
     await api('PATCH', `/api/servers/${now.server.id}`, { standbyServerId: first.server.id });
@@ -497,7 +505,7 @@ if (machines.length > 1) {
   });
 }
 
-await step('the panel restarts: pages keep answering, the session and every server are back', async () => {
+await stepOf('fleet', 'the panel restarts: pages keep answering, the session and every server are back', async () => {
   docker('restart', CONTROL);
   assert.match(visit('web.live.example.com', null), /Welcome to nginx/);
   await until('the panel', 90, () => api('GET', '/api/health'));
@@ -506,7 +514,7 @@ await step('the panel restarts: pages keep answering, the session and every serv
 });
 
 if (moved !== undefined) {
-  await step('a live copy follows again after the panel restarted, and leaves nothing behind when it is switched off', async () => {
+  await stepOf('fleet', 'a live copy follows again after the panel restarted, and leaves nothing behind when it is switched off', async () => {
     const service = moved!.service.id;
     const began = Date.now();
     await inStep(service, began);
@@ -520,7 +528,7 @@ if (moved !== undefined) {
   });
 }
 
-await step('the machine of the panel is lost: a new panel takes over from the backup and its key', async () => {
+await stepOf('panel', 'the machine of the panel is lost: a new panel takes over from the backup and its key', async () => {
   const cli = (...args: string[]): string => docker('exec', CONTROL, 'node', 'packages/server/src/cli.ts', ...args);
   const sudo = (...args: string[]): string => execFileSync('sudo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   const started = (machine: string, app: ApplicationDto): string => docker('exec', machine, 'sh', '-c', `docker inspect -f '{{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=ploy.app=${app.id})`);
@@ -552,7 +560,7 @@ await step('the machine of the panel is lost: a new panel takes over from the ba
 });
 
 if (machines.length > 1) {
-  await step('the machine of the panel dies for good: the standby panel takes over, moves what ran there, and the old panel gives way', async () => {
+  await stepOf('panel', 'the machine of the panel dies for good: the standby panel takes over, moves what ran there, and the old panel gives way', async () => {
     const spare = machines.at(-1)!;
     const all = () => api<{ applications: ApplicationDto[]; services: ServiceDto[] }>('GET', `/api/projects/${project.id}`);
     // Nothing is left of most of what the steps before made here, and building it all again would prove nothing more.

@@ -30,6 +30,7 @@ import { MetricsCollector } from './metrics/collector.ts';
 import { Notifier } from './notifications/notifier.ts';
 import { PreviewManager } from './previews/manager.ts';
 import { KubeClusters } from './kube/cluster.ts';
+import { KubeDisks } from './kube/disks.ts';
 import { KubePods } from './kube/pods.ts';
 import { KubeProxy } from './kube/proxy.ts';
 import { KubeWorkloads } from './kube/workloads.ts';
@@ -69,6 +70,7 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   const kube = {
     workloads: new KubeWorkloads(kubeDeps),
     pods: new KubePods(kubeDeps),
+    disks: new KubeDisks(kubeDeps),
     proxy: kubeProxy,
     clusters: new KubeClusters({ ...kubeDeps, secrets, bus, proxy: kubeProxy, ensureProxy: async (serverId) => void (await proxy.ensureProxy(serverId)) }),
   };

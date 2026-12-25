@@ -144,6 +144,7 @@ async function setup(t: TestContext, options: { nodes?: number; waits?: Partial<
     stores,
     secrets,
     fake,
+    client,
     real,
     connections,
     proxy,
@@ -325,6 +326,55 @@ test('a ready cluster is looked at again: what changed is stored, and whether it
 
   // One machine that is switched off (node-2 here) does not take the cluster with it: verified again, it is not left waiting.
   await h.clusters.verify(h.row(server));
+});
+
+test('the agent of a machine that joined long ago is started again by a pod on that machine, one that failed is left alone for a while, and the server never', async (t) => {
+  const h = await setup(t, { nodes: 3, waits: { agentMs: 200 } });
+  const { fake } = h;
+  const server = h.k3s('192.0.2.10');
+  fake.put({ kind: 'Namespace', metadata: { name: 'torexploy' } });
+  const long = new Date(Date.now() - 300 * 24 * 3_600_000).toISOString();
+  const node = (name: string) => fake.find('Node', null, name)!;
+  const started = (name: string): string | undefined => node(name).metadata.annotations?.['ploy.agent-started'];
+  const pods = () => fake.all('Pod', 'torexploy').filter((pod) => pod.metadata.labels?.['ploy.role'] === 'agent-renew');
+  const seen: { node: unknown; command: string[]; privileged: unknown; hostPID: unknown }[] = [];
+  let ends = 'Succeeded';
+  // The cluster runs the pod to its end as soon as it is looked at.
+  fake.on('GET', /\/namespaces\/torexploy\/pods\/ploy-renew-/, () => {
+    for (const pod of pods()) {
+      if (pod.status?.phase !== ends) seen.push({ node: pod.spec.nodeName, command: pod.spec.containers[0].command, privileged: pod.spec.containers[0].securityContext?.privileged, hostPID: pod.spec.hostPID });
+      pod.status = { ...pod.status, phase: ends };
+    }
+    return undefined;
+  });
+
+  // Machines that joined a moment ago: nothing to do.
+  await h.clusters.renewAgents(server, h.client);
+  assert.deepEqual([seen.length, pods().length], [0, 0]);
+
+  // The server (node-1) and a machine that joined 300 days ago; node-3 is as old but switched off.
+  for (const name of ['node-1', 'node-2', 'node-3']) node(name).metadata.creationTimestamp = long;
+  node('node-3').status.conditions[0].status = 'False';
+  await h.clusters.renewAgents(server, h.client);
+  assert.deepEqual(seen.map((entry) => entry.node), ['node-2'], 'never the server, whose k3s the panel restarts over SSH, and not a machine that is off');
+  assert.deepEqual([seen[0]!.privileged, seen[0]!.hostPID], [true, true]);
+  assert.deepEqual(seen[0]!.command.slice(0, 7), ['nsenter', '-t', '1', '-m', '-u', '-i', '-n']);
+  assert.match(seen[0]!.command.at(-1)!, /systemctl restart k3s-agent/);
+  assert.ok(Date.now() - Date.parse(started('node-2')!) < 5_000, 'when it was done is kept on the node itself');
+  assert.equal(pods().length, 0, 'the pod is removed');
+  await h.clusters.renewAgents(server, h.client);
+  assert.equal(seen.length, 1, 'not again for most of a year');
+
+  // A time written on the node asks for it: that is how it is done by hand, and how it is tried out.
+  node('node-2').metadata.annotations!['ploy.agent-started'] = long;
+  ends = 'Failed';
+  await h.clusters.renewAgents(server, h.client);
+  assert.equal(seen.length, 2);
+  assert.equal(started('node-2'), long, 'a restart that failed is not written down as done');
+  assert.equal(pods().length, 0);
+  ends = 'Succeeded';
+  await h.clusters.renewAgents(server, h.client);
+  assert.equal(seen.length, 2, 'and is not tried again at every look');
 });
 
 test('alive tells a cluster that answers from one that does not and from one that no longer lets the panel in', async (t) => {

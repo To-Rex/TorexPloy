@@ -27,9 +27,9 @@ const dep = (n: number): string => `dep_${String(n).padStart(2, '0')}aaaaaaaaaaa
 const decode = (value: string): string => Buffer.from(value, 'base64').toString('utf8');
 const isReady = (pod: FakeObject): boolean => (pod.status?.conditions ?? []).some((entry: { type: string; status: string }) => entry.type === 'Ready' && entry.status === 'True');
 
-async function setup(t: TestContext, options: { version?: string } = {}) {
+async function setup(t: TestContext, options: { version?: string; storageClass?: boolean } = {}) {
   const version = options.version ?? 'v1.37.4+k3s1';
-  const fake = await startFakeCluster({ tickMs: 0, nodes: 2, version });
+  const fake = await startFakeCluster({ tickMs: 0, nodes: 2, version, storageClass: options.storageClass });
   const controllers = { paused: false };
   fake.on('GET', /^\/apis\/apps\/v1\/namespaces\/[^/]+\/deployments\/[^/]+$/, () => {
     if (!controllers.paused) fake.tick();
@@ -50,7 +50,7 @@ async function setup(t: TestContext, options: { version?: string } = {}) {
   const workloads = new KubeWorkloads({
     stores,
     connections: { kube: async () => client } as unknown as ConnectionManager,
-    config: {} as AppConfig,
+    config: { proxyImage: 'caddy:test' } as AppConfig,
     logger: createLogger({ level: 'debug', json: true, write: (_line, level) => logged.push(level) }),
     pollMs: 5,
   });
@@ -85,8 +85,10 @@ async function setup(t: TestContext, options: { version?: string } = {}) {
     command: null,
     arch: null,
     pull: null,
+    disks: [],
     activeDeploymentId: null,
     activePort: null,
+    activePull: null,
     log: (line) => lines.push(line),
     signal: new AbortController().signal,
     ...overrides,
@@ -669,6 +671,95 @@ test('the pull Secret is written once, again when the password changes, and remo
   await workloads.deploy(input(app, dep(3), { activeDeploymentId: dep(2), activePort: 3000 }));
   assert.equal(named('Deployment', 'api').spec.template.spec.imagePullSecrets, undefined);
   assert.equal(written(), 2);
+});
+
+test('a rollout keeps the login of the version that runs beside the new one, and a failed one leaves only the old login', async (t) => {
+  const { fake, workloads, namespace, makeApp, input, named } = await setup(t);
+  const app = makeApp('API');
+  const other: KubePull = { serverAddress: 'ghcr.io', username: 'bot', password: 'token' };
+  const auths = (): string[] => Object.keys(JSON.parse(decode(named('Secret', 'api-pull').data['.dockerconfigjson'])).auths);
+
+  await workloads.deploy(input(app, dep(1), { pull: PULL }));
+  assert.deepEqual(auths(), ['registry.example.uz']);
+
+  // While the new version starts, a pod of the old one that has to pull again still can.
+  const during: string[][] = [];
+  fake.on('PATCH', /\/deployments\/api$/, () => void during.push(auths()));
+  await workloads.deploy(input(app, dep(2), { pull: other, activeDeploymentId: dep(1), activePort: 3000, activePull: PULL }));
+  assert.deepEqual(during.at(-1), ['registry.example.uz', 'ghcr.io']);
+  assert.deepEqual(auths(), ['ghcr.io'], 'once it serves, only its own');
+
+  fake.fault('unready', { labels: { 'ploy.deployment': dep(3) } });
+  await fails(workloads.deploy(input({ ...app, healthCheckTimeoutSec: 1 }, dep(3), { pull: PULL, activeDeploymentId: dep(2), activePort: 3000, activePull: other })), 'health_timeout');
+  assert.deepEqual(auths(), ['ghcr.io'], 'the version that is back pulls with its own login');
+  assert.equal(named('Deployment', 'api').spec.template.metadata.labels['ploy.deployment'], dep(2));
+  assert.ok(fake.find('Namespace', null, namespace));
+});
+
+test('a volume is a disk of the cluster: asked for once, mounted in every pod, kept through a deployment and a removal, and gone only when it is removed', async (t) => {
+  const { fake, workloads, namespace, makeApp, input, named, pods } = await setup(t);
+  const app = makeApp('Files');
+  const disks = [
+    { claim: 'vol-aaaa', mountPath: '/data', sizeGb: 5 },
+    { claim: 'vol-bbbb', mountPath: '/var/cache/app', sizeGb: 10 },
+  ];
+  const claims = (): string[] => fake.all('PersistentVolumeClaim', namespace).map((claim) => claim.metadata.name);
+  const written = (): number => fake.calls.filter((call) => call.method === 'PATCH' && call.path.includes('/persistentvolumeclaims/')).length;
+
+  await workloads.deploy(input(app, dep(1), { disks }));
+  assert.deepEqual(claims().sort(), ['vol-aaaa', 'vol-bbbb']);
+  const claim = named('PersistentVolumeClaim', 'vol-aaaa');
+  assert.deepEqual(claim.spec.accessModes, ['ReadWriteOnce']);
+  assert.equal(claim.spec.resources.requests.storage, '5Gi');
+  assert.equal(claim.metadata.labels?.['ploy.app'], app.id);
+  const { spec } = named('Deployment', 'files').spec.template;
+  assert.deepEqual(spec.volumes, [
+    { name: 'vol-aaaa', persistentVolumeClaim: { claimName: 'vol-aaaa' } },
+    { name: 'vol-bbbb', persistentVolumeClaim: { claimName: 'vol-bbbb' } },
+  ]);
+  assert.deepEqual(spec.containers[0].volumeMounts, [
+    { name: 'vol-aaaa', mountPath: '/data' },
+    { name: 'vol-bbbb', mountPath: '/var/cache/app' },
+  ]);
+  // A disk is on one node: the pods are drawn to each other, and not spread.
+  assert.equal(spec.topologySpreadConstraints, undefined);
+  assert.equal(spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector.matchLabels['ploy.app'], app.id);
+  assert.equal(spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution, undefined, 'a dead node must not hold the pods that replace its own');
+  // What opens a new disk to an application that is not root: as root, with nothing it could use on the node.
+  const [opener] = spec.initContainers;
+  assert.equal(opener.image, 'caddy:test');
+  assert.deepEqual(opener.securityContext, { runAsUser: 0, allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } });
+  assert.deepEqual(opener.volumeMounts.map((mount: { mountPath: string }) => mount.mountPath), ['/disks/vol-aaaa', '/disks/vol-bbbb']);
+  assert.match(opener.command[2], /lost\+found/);
+  assert.ok(!opener.command[2].includes('$(') || opener.command[2].includes('$$('), 'the kubelet must not take the script for a variable');
+  assert.ok(pods(app).length > 0 && pods(app).every((pod) => pod.status?.phase === 'Running'));
+
+  // A disk that is there is the application's: never written again, whatever the volume says now.
+  await workloads.deploy(input(app, dep(2), { disks: [{ ...disks[0]!, sizeGb: 50 }, disks[1]!], activeDeploymentId: dep(1), activePort: 3000 }));
+  assert.equal(written(), 2);
+  assert.equal(named('PersistentVolumeClaim', 'vol-aaaa').spec.resources.requests.storage, '5Gi');
+
+  // An application without volumes is spread as before, and has no helper.
+  const plain = makeApp('Plain');
+  await workloads.deploy(input(plain, dep(3)));
+  const bare = named('Deployment', 'plain').spec.template.spec;
+  assert.ok(bare.topologySpreadConstraints.length === 1 && bare.affinity === undefined && bare.initContainers === undefined && bare.volumes === undefined);
+
+  await workloads.remove(app);
+  assert.equal(fake.find('Deployment', namespace, 'files'), undefined);
+  assert.deepEqual(claims().sort(), ['vol-aaaa', 'vol-bbbb'], 'the files outlive what ran on them');
+  await workloads.removeDisk(app, 'vol-aaaa');
+  await workloads.removeDisk(app, 'vol-aaaa');
+  assert.deepEqual(claims(), ['vol-bbbb']);
+});
+
+test('a cluster with no default storage class has no disk to give: the deployment says so and leaves nothing behind', async (t) => {
+  const { fake, workloads, namespace, makeApp, input } = await setup(t, { storageClass: false });
+  const app = makeApp('Files');
+  const error = await fails(workloads.deploy(input(app, dep(1), { disks: [{ claim: 'vol-aaaa', mountPath: '/data', sizeGb: 5 }] })), 'no_storage_class');
+  assert.match(error.message, /no default storage class/);
+  assert.deepEqual(fake.all('PersistentVolumeClaim', namespace), []);
+  assert.equal(fake.find('Deployment', namespace, 'files'), undefined);
 });
 
 test('a name another application holds ends the deployment with name_taken; what a deleted application left is replaced', async (t) => {

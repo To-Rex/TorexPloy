@@ -60,7 +60,8 @@ export interface KubeExec {
    * whole session back, `exit` included.
    */
   stderr: Readable;
-  write(data: Buffer): void;
+  /** `done` is called once the bytes have left this process, for a writer that must not run ahead of the connection. */
+  write(data: Buffer, done?: (error?: Error | null) => void): void;
   /** Ends stdin. Only protocol v5 can say so; an older server keeps stdin open until `close()`. */
   end(): void;
   resize(cols: number, rows: number): void;
@@ -345,14 +346,15 @@ export class KubeClient {
         resolve(code);
       });
     });
-    const send = (channel: number, data: Buffer): void => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(Buffer.concat([Buffer.from([channel]), data]));
+    const send = (channel: number, data: Buffer, done?: (error?: Error | null) => void): void => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(Buffer.concat([Buffer.from([channel]), data]), done);
+      else done?.(new Error('The session has ended'));
     };
     return {
       stdout,
       stderr,
       exit,
-      write: (data) => send(0, data),
+      write: (data, done) => send(0, data, done),
       end: () => {
         if (v5) send(255, Buffer.from([0]));
       },

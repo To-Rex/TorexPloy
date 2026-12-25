@@ -4,6 +4,26 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.22.0] - 2026-12-25
+
+### Qoʻshildi
+- **Klasterdagi ilovaga disk berish mumkin.** “Disklar” boʻlimi endi Kubernetes’da ham ishlaydi: disk yaratishda hajmini tanlaysiz (odatda 10 GB), ilova yozgan fayllar pod almashganda ham saqlanadi.
+  - Zaxira nusxa, jadval boʻyicha nusxa, haftalik tekshiruv va tiklash Docker serverdagidek ishlaydi. Fayllar egalari va huquqlari bilan qaytadi, ilovaning oʻz podlariga tegilmaydi.
+  - Klasterda standart `StorageClass` boʻlishi kerak (k3s’da bor). Boʻlmasa, deploy sababini aytib toʻxtaydi.
+- **Klasterdagi ilovani Docker serverdagi bazaga ulash mumkin.** Bazaning tashqi portini oching, shundan soʻng u ilovaning “Oʻzgaruvchilar” sahifasida ulanishlar roʻyxatida chiqadi va `DATABASE_URL` kabi oʻzgaruvchilar oʻzi yoziladi. Ulanish turgan paytda portni yopib boʻlmaydi.
+- **Cron vazifalar klasterda ham ishlaydi.** Vazifa ilovaning ishlab turgan podi ichida bajariladi.
+- **Loyiha eksportiga klaster ilovasi toʻliq kiradi:** disklari ham, image’i ham (image registrdan olinadi).
+- **Qoʻshilgan mashinalarning k3s sertifikatini panel oʻzi yangilaydi.** Avval ularni yiliga bir marta qoʻlda qayta ishga tushirish kerak edi. Endi panel muddat tugashidan taxminan ikki yarim oy oldin `k3s-agent`ni oʻzi qayta ishga tushiradi, ilovalar toʻxtamaydi.
+
+### Oʻzgardi
+- Haqiqiy serverlardagi sinov (`live`) uch qismga boʻlindi va uchta mashinada bir vaqtda ishlaydi: avval ketma-ket 21 daqiqa ketardi. Kubernetes sinovi arm64 mashinada ham yuradi.
+
+### Tuzatildi
+- **Buzilgan zaxira fayli tiklashdan oldin rad etiladi.** Har bir zaxiraning SHA-256 yigʻindisi saqlanadi va tiklashdan oldin solishtiriladi. Avval buzilgan ClickHouse nusxasi baʼzan xatosiz “tiklanib”, maʼlumotning bir qismi yoʻqolishi mumkin edi.
+- Registr logini oʻzgargan paytda yangi versiya ishga tushmasa, eski versiya image’ini bir daqiqagacha ola olmay qolardi. Endi almashtirish paytida ikkala login ham amal qiladi.
+- Klasterdagi ilova toʻxtatilganda uning log oqimi ochiq qolib ketardi. Endi Docker serverdagidek oʻzi yopiladi.
+- Panel proksi sozlamasini almashtirayotgan paytda qayta ishga tushsa, klasterdagi Caddy eski sozlamada qolib ketishi mumkin edi. Endi panel buni poddan bilib, sozlamani qayta yuklaydi.
+
 ## [0.21.0] - 2026-12-25
 
 ### Qoʻshildi

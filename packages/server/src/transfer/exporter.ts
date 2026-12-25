@@ -24,10 +24,14 @@ import { createGzip } from 'node:zlib';
 import type { TransferInclude } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { composeProject, COMPOSE_PROJECT_LABEL } from '../compose/engine.ts';
+import { clusterBuilder } from '../deploy/build-server.ts';
 import type { DockerClient } from '../docker/client.ts';
+import { registryAuthHeader } from '../docker/registry.ts';
+import { diskHelperName } from '../kube/disks.ts';
+import { diskClaim } from '../kube/names.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { catalogEntry } from '../services/catalog.ts';
-import type { ApplicationRecord, ProjectRecord, ServiceRecord, TransferRecord } from '../store/index.ts';
+import type { ApplicationRecord, ProjectRecord, ServiceRecord, TransferRecord, VolumeRecord } from '../store/index.ts';
 import { HELPER_MOUNT, withVolumeHelper } from '../volumes/backups.ts';
 import { ArchiveWriter, MANIFEST_PATH } from './archive.ts';
 import { ENTRY, MANIFEST_FORMAT, MANIFEST_VERSION, SUMMARY_PATH, type EntryKind, type Manifest, type ManifestApplication, type ManifestDomain, type ManifestService, type ManifestSummary } from './manifest.ts';
@@ -98,6 +102,19 @@ async function spoolVolume(ctx: Context, docker: DockerClient, volume: string, o
   return (await stat(out)).size;
 }
 
+/** The same from a disk of a cluster, whose helper pod hands over the archive Docker would. */
+async function spoolDisk(ctx: Context, app: ApplicationRecord, volume: VolumeRecord, out: string, signal: AbortSignal): Promise<void> {
+  await ctx.kube.disks.withHelper(app, { claim: diskClaim(volume), mode: 'ro', name: diskHelperName('volume', volume.id) }, (helper) =>
+    helper.archive((tar) => pipeline(tar, createGzip({ level: 6 }), createWriteStream(out, { mode: 0o600 }), { signal }), signal),
+  );
+}
+
+/** The Docker that can hand over an application's image: its server's, and for a cluster the one that builds and pulls for it. */
+async function imageHost(ctx: Context, app: ApplicationRecord): Promise<DockerClient> {
+  const server = ctx.stores.servers.get(app.serverId);
+  return ctx.connections.docker(server?.kind === 'kubernetes' ? clusterBuilder(ctx, server, app).id : app.serverId);
+}
+
 /** Bytes counted on their way past. */
 function counter(onBytes: (bytes: number) => void): Transform {
   return new Transform({
@@ -140,6 +157,19 @@ export async function runExport(ctx: Context, job: ExportJob): Promise<{ size: n
   for (const app of apps) {
     const appVolumes = stores.volumes.listForApplication(app.id);
     if (!include.volumes || (appVolumes.length === 0 && app.kind !== 'compose')) continue;
+    if (stores.servers.get(app.serverId)?.kind === 'kubernetes') {
+      for (const volume of appVolumes) {
+        try {
+          const exists = await ctx.kube.disks.exists(app, diskClaim(volume));
+          volumes.set(volume.id, exists);
+          if (exists) progress.add(`volume:${volume.id}`, 'volume', `${app.name} · ${volume.name}`, { weight: 4 });
+        } catch (error) {
+          progress.warn(note('server_unreachable', `The server of ${app.name} could not be reached, so its volumes were left out: ${errorMessage(error)}`, { name: app.name }));
+          break;
+        }
+      }
+      continue;
+    }
     let docker: DockerClient | null = null;
     try {
       docker = await ctx.connections.docker(app.serverId);
@@ -162,6 +192,8 @@ export async function runExport(ctx: Context, job: ExportJob): Promise<{ size: n
 
   // Images that can be saved: what the application runs now, still on its server.
   const images = new Map<string, string>();
+  /** Fetched from a registry for this export only, and removed after it. */
+  const fetched = new Set<string>();
   if (include.images) {
     for (const app of apps) {
       if (app.kind === 'compose') {
@@ -170,8 +202,21 @@ export async function runExport(ctx: Context, job: ExportJob): Promise<{ size: n
       }
       const active = app.activeDeploymentId === null ? undefined : stores.deployments.get(app.activeDeploymentId);
       if (active?.imageTag == null || active.imageRemoved) continue;
-      const docker = await ctx.connections.docker(app.serverId).catch(() => null);
-      if (docker === null || (await docker.inspectImage(active.imageTag).catch(() => null)) === null) continue;
+      const docker = await imageHost(ctx, app).catch(() => null);
+      if (docker === null) continue;
+      if ((await docker.inspectImage(active.imageTag).catch(() => null)) === null) {
+        // A cluster runs what its nodes pulled from a registry: the server that builds for it fetches it from there.
+        if (stores.servers.get(app.serverId)?.kind !== 'kubernetes') continue;
+        const registry = stores.registries.forImage(app.teamId, active.imageTag);
+        try {
+          await docker.pullImage(active.imageTag, undefined, registry === undefined ? undefined : registryAuthHeader(registry), signal);
+          fetched.add(app.id);
+        } catch (error) {
+          signal.throwIfAborted();
+          progress.warn(note('image_unreachable', `The image of ${app.name} was left out: ${errorMessage(error)}`, { name: app.name }));
+          continue;
+        }
+      }
       images.set(app.id, active.imageTag);
       progress.add(`image:${app.id}`, 'image', app.name, { weight: 8 });
     }
@@ -267,6 +312,19 @@ export async function runExport(ctx: Context, job: ExportJob): Promise<{ size: n
 
     // -------------------------------------------------------- volumes
     for (const app of apps) {
+      if (stores.servers.get(app.serverId)?.kind === 'kubernetes') {
+        for (const volume of stores.volumes.listForApplication(app.id)) {
+          if (volumes.get(volume.id) !== true) continue;
+          const step = `volume:${volume.id}`;
+          progress.start(step);
+          const file = join(paths.work, `${volume.id}.tar.gz`);
+          await spoolDisk(ctx, app, volume, file, signal);
+          await addFile(ENTRY.volume(app.id, volume.id), 'volume', file, { application: app.id, volume: volume.id }, step);
+          progress.done(step);
+        }
+        signal.throwIfAborted();
+        continue;
+      }
       const docker = volumes.size > 0 || composeVolumes.size > 0 ? await ctx.connections.docker(app.serverId).catch(() => null) : null;
       if (docker === null) continue;
       const active = app.activeDeploymentId === null ? undefined : stores.deployments.get(app.activeDeploymentId);
@@ -304,10 +362,14 @@ export async function runExport(ctx: Context, job: ExportJob): Promise<{ size: n
       const app = apps.find((candidate) => candidate.id === appId)!;
       const step = `image:${appId}`;
       progress.start(step);
-      const docker = await ctx.connections.docker(app.serverId);
+      const docker = await imageHost(ctx, app);
       const file = join(paths.work, `${appId}.image.tar.gz`);
       let raw = 0;
-      await pipeline(await docker.saveImage(tag, signal), counter((bytes) => (raw += bytes)), createGzip({ level: 3 }), createWriteStream(file, { mode: 0o600 }), { signal });
+      try {
+        await pipeline(await docker.saveImage(tag, signal), counter((bytes) => (raw += bytes)), createGzip({ level: 3 }), createWriteStream(file, { mode: 0o600 }), { signal });
+      } finally {
+        if (fetched.has(appId)) await docker.removeImage(tag).catch(() => undefined);
+      }
       await addFile(ENTRY.image(appId), 'image', file, { application: appId, tag, raw }, step);
       progress.done(step);
     }

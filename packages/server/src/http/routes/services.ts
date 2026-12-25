@@ -76,6 +76,11 @@ export function registerServiceRoutes(app: Hono<Env>, ctx: Context): void {
     if (input.publicPort != null && [22, 80, 443].includes(input.publicPort)) {
       throw new AppError('validation_failed', 'This port is reserved', { issues: [{ path: 'publicPort', code: 'custom', message: 'Reserved port' }] });
     }
+    // An application on a cluster reaches the service over this port, and over nothing else.
+    const afar = stores.links.listForService(service.id).some((link) => stores.applications.get(link.applicationId)?.serverId !== service.serverId);
+    if (input.publicPort === null && service.publicPort !== null && afar) {
+      throw new AppError('conflict', 'An application on a Kubernetes cluster reaches this service over its public port: unlink it first', { params: { reason: 'service_linked' } });
+    }
     if (input.liveCopy === true && service.type !== 'postgres') throw new AppError('bad_request', 'Only PostgreSQL can have a live copy');
     if (input.liveCopy === true && !service.liveCopy && stores.servers.get(service.serverId)?.standbyServerId == null) {
       throw new AppError('bad_request', 'Choose a standby server for the server of this database first: the live copy is kept there');
@@ -87,7 +92,8 @@ export function registerServiceRoutes(app: Hono<Env>, ctx: Context): void {
     if (runtimeChanged && (updated.publicPort !== service.publicPort || updated.cpuLimit !== service.cpuLimit || updated.memoryLimitMb !== service.memoryLimitMb)) {
       void ctx.services.provision(service.id);
     }
-    if (input.name !== undefined) stores.applications.markConfigChangedForService(service.id);
+    // Their variables name the service by its name, or by its port when they are on a cluster.
+    if (input.name !== undefined || (afar && updated.publicPort !== service.publicPort)) stores.applications.markConfigChangedForService(service.id);
     audit(ctx, c, 'service.updated', { type: 'service', id: service.id, name: updated.name }, { fields: Object.keys(input) });
     return c.json(serviceDto(ctx, stores.services.get(service.id)!));
   });

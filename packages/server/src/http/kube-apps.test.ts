@@ -5,8 +5,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ApiErrorBody, ApplicationDto, ContainerDto } from '@ploy/shared';
-import { projectNamespace, kubeName } from '../kube/names.ts';
+import { Readable } from 'node:stream';
+import type { ApiErrorBody, ApplicationDto, ContainerDto, VolumeBackupDto, VolumeDto } from '@ploy/shared';
+import { resolveAppEnv } from '../deploy/env.ts';
+import { KubeDisks } from '../kube/disks.ts';
+import { diskClaim, projectNamespace, kubeName } from '../kube/names.ts';
 import type { ApplicationRecord, TransferRecord } from '../store/index.ts';
 import { analyzeImport } from '../transfer/importer.ts';
 import type { Manifest } from '../transfer/manifest.ts';
@@ -112,6 +115,37 @@ test('logs: lines arrive as they do from containers, a new pod is picked up, a s
   }
 });
 
+test('logs: once the application is stopped and its last pod is gone the stream ends by itself, as it does for containers', { timeout: 60_000 }, async () => {
+  const h = await kubePanel();
+  try {
+    const { applications } = h.ctx.stores;
+    const app = h.application('API');
+    const namespace = projectNamespace(app.projectId);
+    const [pod] = h.deploy(app) as [string];
+    applications.setStatus(app.id, 'running');
+    h.fake.log(namespace, pod, 'listening on 8080', stamp(1));
+    const stream = events(await h.request('GET', `/api/applications/${app.id}/logs`));
+    await until(() => stream.lines().length === 1, 'the first line arrives');
+
+    // Stopped: the cluster takes its pods away, and the panel knows why there are none.
+    h.fake.find('Deployment', namespace, kubeName(app))!.spec.replicas = 0;
+    h.fake.settle();
+    h.fake.endLogs(namespace, pod);
+    applications.setStatus(app.id, 'stopped');
+    await until(() => stream.seen.at(-1)?.event === 'end', 'the stream ends', 20_000);
+    await stream.ended;
+    assert.equal(followed(h), 0);
+
+    // Opened while it is stopped, it has nothing to wait for.
+    const later = events(await h.request('GET', `/api/applications/${app.id}/logs`));
+    await later.ended;
+    assert.deepEqual(later.seen.map((entry) => entry.event), ['meta', 'end']);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
 test('creating an application on a cluster: it must be ready, and a source that is built needs the registry and the architecture', async () => {
   const h = await kubePanel();
   try {
@@ -176,26 +210,265 @@ test('autoscaleMax: set on a cluster that has a metrics API, and refused on a Do
   }
 });
 
-test('what only a Docker server does is refused for a cluster with the reason kubernetes, and nothing is created', async () => {
+test('volumes on a cluster: a disk of a size, copied and put back through a helper pod that is never one of the application, and proven when the copy was scheduled', async () => {
+  const h = await kubePanel();
+  try {
+    const { stores } = h.ctx;
+    const app = h.application('Files');
+    const namespace = projectNamespace(app.projectId);
+    h.ctx.kube.disks = new KubeDisks({ connections: h.ctx.connections, config: h.ctx.config, pollMs: 5, startMs: 2_000 });
+    // The cluster moves on whenever a pod is looked at.
+    h.fake.on('GET', /\/pods(\/|$)/, () => void h.fake.tick());
+
+    const made = await h.call<VolumeDto>('POST', `/api/applications/${app.id}/volumes`, { name: 'data', mountPath: '/data', sizeGb: 20 });
+    assert.deepEqual([made.status, made.body.sizeGb], [201, 20]);
+    assert.equal((await h.call<VolumeDto>('POST', `/api/applications/${app.id}/volumes`, { name: 'cache', mountPath: '/cache' })).body.sizeGb, 10, 'a size of its own when none is asked for');
+    const volume = stores.volumes.get(made.body.id)!;
+    const claim = diskClaim(volume);
+    assert.match(claim, /^vol-[a-z0-9]+$/);
+    const path = `/api/applications/${app.id}/volumes/${volume.id}`;
+    const backups = async (): Promise<VolumeBackupDto[]> => (await h.call<VolumeBackupDto[]>('GET', `${path}/backups`)).body;
+    const finished = async (id: string): Promise<VolumeBackupDto> => {
+      await until(() => stores.volumeBackups.get(id)!.status !== 'running', 'the backup ends');
+      return (await backups()).find((entry) => entry.id === id)!;
+    };
+
+    // Before the first deployment there is no disk to copy.
+    const early = await finished((await h.call<VolumeBackupDto>('POST', `${path}/backups`)).body.id);
+    assert.deepEqual([early.status, /deploy the application first/.test(early.errorMessage ?? '')], ['failed', true]);
+
+    // The disk, and what is on it: an archive the helper's tar hands over and takes.
+    h.fake.put({ kind: 'PersistentVolumeClaim', metadata: { name: claim, namespace }, spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: '20Gi' } } } });
+    const [pod] = h.deploy(app) as [string];
+    const node = h.fake.find('Pod', namespace, pod)!.spec.nodeName as string;
+    // What the panel knows of it: a deployment that succeeded and runs.
+    const active = stores.deployments.create({ application: app, trigger: 'manual', createdBy: null, imageTag: 'nginx:alpine' });
+    stores.deployments.finish(active.id, 'succeeded');
+    stores.applications.setActiveDeployment(app.id, active.id);
+    stores.applications.setStatus(app.id, 'running');
+    const replicas = (): number => h.fake.find('Deployment', namespace, kubeName(app))!.spec.replicas as number;
+    let disk = Buffer.from('tar of the first files '.repeat(4_000));
+    const helpers: { name: string; labels: Record<string, string>; node: unknown; volume: unknown; readOnly: unknown }[] = [];
+    h.fake.exec = (session) => {
+      const helper = h.fake.find('Pod', session.namespace, session.pod)!;
+      if (!helpers.some((entry) => entry.name === session.pod)) helpers.push({ name: session.pod, labels: helper.metadata.labels ?? {}, node: helper.spec.nodeName, volume: helper.spec.volumes[0], readOnly: helper.spec.containers[0].volumeMounts[0].readOnly });
+      const [program, ...rest] = session.command;
+      if (program === 'tar') return void (session.stdout(disk), session.exit(0));
+      if (program === 'find') return void ((disk = Buffer.alloc(0)), session.exit(0));
+      if (program === 'ls') return { stdout: disk.length === 0 ? '' : 'in\n', code: 0 };
+      const size = Number(/^head -c (\d+) \| tar -C \/ -xpf - --numeric-owner$/.exec(rest[1] ?? '')?.[1]);
+      assert.ok(Number.isInteger(size), session.command.join(' '));
+      const parts: Buffer[] = [];
+      let got = 0;
+      session.onInput = (data) => {
+        parts.push(data);
+        got += data.length;
+        if (got < size) return;
+        disk = Buffer.concat(parts);
+        session.exit(0);
+      };
+      return undefined;
+    };
+
+    const first = await finished((await h.call<VolumeBackupDto>('POST', `${path}/backups`)).body.id);
+    assert.deepEqual([first.status, first.errorMessage], ['succeeded', null]);
+    const saved = disk;
+    assert.equal(stores.volumeBackups.get(first.id)!.rawBytes, saved.length);
+    assert.equal(helpers.length, 1);
+    const [reader] = helpers as [(typeof helpers)[number]];
+    assert.match(reader.name, /^ploy-volume-[a-z0-9]+-[a-z0-9]+$/);
+    assert.equal(reader.labels['ploy.app'], undefined, 'the Service and the Deployment of the application must not take it for a pod of theirs');
+    assert.deepEqual([reader.labels['ploy.managed'], reader.labels['ploy.role']], ['true', 'volume-helper']);
+    assert.equal(reader.node, node, 'where the application runs, the disk is');
+    assert.deepEqual([reader.volume, reader.readOnly], [{ name: 'disk', persistentVolumeClaim: { claimName: claim, readOnly: true } }, true]);
+    assert.equal(h.fake.find('Pod', namespace, reader.name), undefined, 'removed when the copy is done');
+
+    // A restore: the application stopped and its pods gone, a copy of what is there, then the disk emptied and the backup unpacked.
+    disk = Buffer.from('later files');
+    let podsWhileWritten = -1;
+    const exec = h.fake.exec;
+    h.fake.exec = (session) => {
+      if (session.command[0] === 'find') podsWhileWritten = h.fake.all('Pod', namespace).filter((entry) => entry.metadata.labels?.['ploy.app'] === app.id).length;
+      return exec(session);
+    };
+    const restored = await h.call<VolumeBackupDto>('POST', `${path}/backups/${first.id}/restore`);
+    assert.equal(restored.status, 200, JSON.stringify(restored.body));
+    assert.ok(disk.equals(saved), 'the files of the backup are back');
+    assert.equal(podsWhileWritten, 0, 'nothing of the application ran while its disk was replaced');
+    assert.deepEqual([replicas(), stores.applications.get(app.id)!.status], [1, 'running'], 'and it was started again');
+    const safety = (await backups()).find((entry) => entry.trigger === 'before_restore')!;
+    assert.equal(safety.status, 'succeeded');
+    assert.equal(stores.volumeBackups.get(safety.id)!.rawBytes, 'later files'.length);
+    const writer = helpers.at(-1)!;
+    assert.deepEqual([writer.volume, writer.readOnly], [{ name: 'disk', persistentVolumeClaim: { claimName: claim } }, undefined]);
+
+    // A scheduled copy is proven on a disk of its own, which is not the application's.
+    stores.volumes.setBackupPolicy(volume.id, { backupSchedule: '0 3 * * *' });
+    h.ctx.volumeBackups.scheduled(stores.volumes.get(volume.id)!);
+    const scheduled = await finished(stores.volumeBackups.listForVolume(volume.id).find((entry) => entry.trigger === 'schedule')!.id);
+    assert.equal(scheduled.status, 'succeeded');
+    await until(() => stores.volumeBackups.get(scheduled.id)!.checkedAt !== null, 'the scheduled copy is proven');
+    const scratch = helpers.at(-1)!;
+    assert.match(scratch.name, /^ploy-check-/);
+    assert.deepEqual(scratch.volume, { name: 'disk', emptyDir: { sizeLimit: String(saved.length + 64 * 1024 ** 2) } });
+    assert.ok(disk.equals(saved), 'the application\'s own disk was not touched... the fake has one disk, and it holds the same files');
+
+    // A helper that cannot start says why, and is not left behind.
+    h.fake.fault('pull', { labels: { 'ploy.role': 'volume-helper' } });
+    const stuck = await finished((await h.call<VolumeBackupDto>('POST', `${path}/backups`)).body.id);
+    assert.deepEqual([stuck.status, /helper pod for the disk could not start/.test(stuck.errorMessage ?? '')], ['failed', true]);
+    assert.deepEqual(h.fake.all('Pod', namespace).filter((entry) => entry.metadata.labels?.['ploy.role'] === 'volume-helper'), []);
+
+    // Removed with its data: the disk goes too.
+    assert.equal((await h.call('DELETE', `${path}?removeData=true`)).status, 200);
+    assert.equal(h.fake.find('PersistentVolumeClaim', namespace, claim), undefined);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('an export carries a cluster application whole: its image fetched from the registry by the build server, its disk read through a helper pod', async () => {
+  const h = await kubePanel();
+  try {
+    const { stores } = h.ctx;
+    const app = h.application('Files');
+    const namespace = projectNamespace(app.projectId);
+    h.ctx.kube.disks = new KubeDisks({ connections: h.ctx.connections, config: h.ctx.config, pollMs: 5, startMs: 2_000 });
+    h.fake.on('GET', /\/pods(\/|$)/, () => void h.fake.tick());
+    stores.servers.setStatus(h.local.id, 'ready', null);
+    stores.registries.create(h.team.id, { name: 'Hub', serverAddress: 'registry.example.uz', username: 'robot', password: 'secret' });
+    const tag = 'registry.example.uz/shop/files:dep1';
+    const volume = stores.volumes.get((await h.call<VolumeDto>('POST', `/api/applications/${app.id}/volumes`, { name: 'data', mountPath: '/data' })).body.id)!;
+    h.fake.put({ kind: 'PersistentVolumeClaim', metadata: { name: diskClaim(volume), namespace }, spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: '10Gi' } } } });
+    h.deploy(app);
+    const active = stores.deployments.create({ application: app, trigger: 'manual', createdBy: null, imageTag: tag });
+    stores.deployments.finish(active.id, 'succeeded');
+    stores.applications.setActiveDeployment(app.id, active.id);
+    h.fake.exec = (session) => void (assert.equal(session.command[0], 'tar'), session.stdout(Buffer.from('tar of the files')), session.exit(0));
+
+    // The Docker of the panel's own machine, which builds and pulls for the cluster: the image is not on it.
+    const docker = { asked: [] as string[], has: false };
+    const stub = {
+      inspectImage: async () => (docker.has ? {} : null),
+      pullImage: async (image: string, _line: unknown, auth?: string) => {
+        docker.asked.push(`pull ${image} ${auth === undefined ? 'anonymous' : JSON.parse(Buffer.from(auth, 'base64url').toString('utf8')).username}`);
+        docker.has = true;
+      },
+      saveImage: async (image: string) => (docker.asked.push(`save ${image}`), Readable.from([Buffer.from('layers of the image')])),
+      removeImage: async (image: string) => (docker.asked.push(`remove ${image}`), true),
+    };
+    h.ctx.connections.docker = async (serverId: string) => (assert.equal(serverId, h.local.id), stub as never);
+
+    const created = await h.call<{ transfer: { id: string } }>('POST', '/api/transfers/export', { projectId: h.project.id, include: { images: true } });
+    assert.equal(created.status, 201);
+    type Transfer = { status: string; error: unknown; warnings: unknown[]; steps: { kind: string; status: string }[] };
+    let exported: Transfer = { status: 'queued', error: null, warnings: [], steps: [] };
+    for (let attempt = 0; attempt < 600 && (exported.status === 'queued' || exported.status === 'running'); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      exported = (await h.call<Transfer>('GET', `/api/transfers/${created.body.transfer.id}`)).body;
+    }
+    assert.equal(exported.status, 'succeeded', JSON.stringify(exported.error));
+    assert.deepEqual(exported.warnings, []);
+    assert.deepEqual(exported.steps.filter((step) => step.kind === 'volume' || step.kind === 'image').map((step) => [step.kind, step.status]), [['volume', 'done'], ['image', 'done']]);
+    // Signed in to the registry as the team is, and what was fetched for this alone does not stay on the machine.
+    assert.deepEqual(docker.asked, [`pull ${tag} robot`, `save ${tag}`, `remove ${tag}`]);
+    assert.deepEqual(h.fake.all('Pod', namespace).filter((pod) => pod.metadata.labels?.['ploy.role'] === 'volume-helper'), [], 'the helper pod is gone');
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a database on a Docker server is linked to a cluster application over its public port, and keeps that port while it is', async () => {
   const h = await kubePanel();
   try {
     const { stores } = h.ctx;
     const app = h.application('API');
+    const service = stores.services.create({ id: 'svc_linktest00001', projectId: h.project.id, teamId: h.team.id, serverId: h.local.id, name: 'db', slug: 'db', type: 'postgres', version: '17', credentials: { username: 'u', password: 'p', database: 'app' }, containerName: 'ploy-db', volumeName: 'ploy-db-data', internalPort: 5432, memoryLimitMb: null });
+    stores.servers.setPublicIp(h.local.id, '203.0.113.7');
+    const link = () => h.call<ApiErrorBody & { id: string }>('POST', `/api/applications/${app.id}/links`, { serviceId: service.id, prefix: '' });
+
+    // Its name in the project's network means nothing in a cluster.
+    assert.deepEqual(refused(await link()), [422, 'service_private', 'serviceId']);
+    stores.services.update(service.id, { publicPort: 5433 });
+    const linked = await link();
+    assert.equal(linked.status, 201);
+    const { env } = resolveAppEnv(stores, stores.applications.get(app.id)!);
+    assert.deepEqual([env.PGHOST, env.PGPORT, env.DATABASE_URL], ['203.0.113.7', '5433', 'postgresql://u:p@203.0.113.7:5433/app']);
+
+    // An application beside the database still names it as before.
+    const beside = h.application('Beside', h.local.id);
+    assert.equal((await h.call('POST', `/api/applications/${beside.id}/links`, { serviceId: service.id, prefix: '' })).status, 201);
+    assert.deepEqual([resolveAppEnv(stores, beside).env.PGHOST, resolveAppEnv(stores, beside).env.PGPORT], ['db', '5432']);
+
+    // The port stays while the cluster application depends on it, and a new one asks for a deployment.
+    const closed = await h.call<ApiErrorBody>('PATCH', `/api/services/${service.id}`, { publicPort: null });
+    assert.deepEqual([closed.status, closed.body.error.params?.reason], [409, 'service_linked']);
+    h.ctx.services.provision = async () => undefined;
+    assert.equal((await h.call('PATCH', `/api/services/${service.id}`, { publicPort: 5434 })).status, 200);
+    assert.equal(resolveAppEnv(stores, stores.applications.get(app.id)!).env.PGPORT, '5434');
+    assert.equal((await h.call('DELETE', `/api/applications/${app.id}/links/${linked.body.id}`)).status, 200);
+    assert.equal((await h.call('PATCH', `/api/services/${service.id}`, { publicPort: null })).status, 200);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a scheduled job of a cluster application runs inside a pod of it that is running, by hand and when its time comes', async () => {
+  const h = await kubePanel();
+  try {
+    const { stores } = h.ctx;
+    const app = h.application('API');
+    const made = await h.call<{ id: string }>('POST', `/api/applications/${app.id}/cron`, { name: 'Nightly', schedule: '0 3 * * *', command: 'node clean.js' });
+    assert.equal(made.status, 201);
+    const job = stores.cron.get(made.body.id)!;
+    const ended = async (): Promise<{ status: string; exitCode: number | null }> => {
+      await until(() => stores.cron.listRuns(job.id, 10).every((run) => run.status !== 'running'), 'the run ends');
+      return stores.cron.listRuns(job.id, 10)[0]!;
+    };
+    const log = async (runId: string): Promise<string> => (await (await h.request('GET', `/api/applications/${app.id}/cron/${job.id}/runs/${runId}/log`)).text());
+
+    // Nothing runs yet: the run fails and says why.
+    const early = await h.call<{ id: string }>('POST', `/api/applications/${app.id}/cron/${job.id}/run`);
+    assert.equal(early.status, 202);
+    assert.deepEqual([(await ended()).status, stores.cron.listRuns(job.id, 10).length], ['failed', 1]);
+
+    const [pod] = h.deploy(app) as [string];
+    const active = stores.deployments.create({ application: app, trigger: 'manual', createdBy: null, imageTag: 'nginx:alpine' });
+    stores.deployments.finish(active.id, 'succeeded');
+    stores.applications.setActiveDeployment(app.id, active.id);
+    const ran: string[] = [];
+    let code = 0;
+    h.fake.exec = (session) => (ran.push(`${session.pod}: ${session.command.join(' ')}`), { stdout: 'cleaned 3 rows\n', stderr: code === 0 ? '' : 'no table\n', code });
+    const manual = await h.call<{ id: string }>('POST', `/api/applications/${app.id}/cron/${job.id}/run`);
+    assert.deepEqual([(await ended()).status, (await ended()).exitCode], ['succeeded', 0]);
+    assert.deepEqual(ran, [`${pod}: sh -c node clean.js`]);
+    assert.match(await log(manual.body.id), /cleaned 3 rows/);
+
+    // When its time comes; a command that fails is a failed run with its code.
+    code = 3;
+    stores.cron.update(job.id, { nextRunAt: new Date(Date.now() - 60_000).toISOString() });
+    await h.ctx.cron.tick();
+    assert.deepEqual([(await ended()).status, (await ended()).exitCode, ran.length], ['failed', 3, 2]);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('what only a Docker server does is refused for a cluster with the reason kubernetes, and nothing is created', async () => {
+  const h = await kubePanel();
+  try {
+    const { stores } = h.ctx;
+    h.application('API');
     const post = (path: string, body?: unknown) => h.call<ApiErrorBody>('POST', path, body);
 
     assert.deepEqual(refused(await post(`/api/projects/${h.project.id}/services`, { type: 'postgres', name: 'DB', serverId: h.cluster.id })), [422, 'kubernetes', 'serverId']);
     assert.deepEqual(refused(await post(`/api/projects/${h.project.id}/composes`, { name: 'Stack', serverId: h.cluster.id, source: { type: 'raw', content: 'services:\n  web:\n    image: nginx:alpine\n' } })), [422, 'kubernetes', 'serverId']);
     assert.deepEqual(refused(await post(`/api/projects/${h.project.id}/templates`, { templateId: 'n8n', serverId: h.cluster.id })), [422, 'kubernetes', 'serverId']);
-    assert.deepEqual(refused(await post(`/api/applications/${app.id}/volumes`, { name: 'data', mountPath: '/data' })), [400, 'kubernetes', undefined]);
-    assert.deepEqual(refused(await post(`/api/applications/${app.id}/cron`, { name: 'Nightly', schedule: '0 3 * * *', command: 'true' })), [400, 'kubernetes', undefined]);
-    assert.deepEqual([stores.services.listForProject(h.project.id).length, stores.applications.listForProject(h.project.id).length, stores.volumes.listForApplication(app.id).length, stores.cron.listForApplication(app.id).length], [0, 1, 0, 0]);
-
-    // A job that got there some other way neither runs when asked nor when its time comes.
-    const job = stores.cron.create({ applicationId: app.id, name: 'Old', schedule: '* * * * *', command: 'true', enabled: true, timeoutSec: 60, nextRunAt: new Date(Date.now() - 60_000).toISOString() });
-    assert.deepEqual(refused(await post(`/api/applications/${app.id}/cron/${job.id}/run`)), [400, 'kubernetes', undefined]);
-    await h.ctx.cron.tick();
-    assert.equal(stores.cron.listRuns(job.id, 10).length, 0);
-    assert.ok(Date.parse(stores.cron.get(job.id)!.nextRunAt!) > Date.now(), 'its slot is passed over, not tried again every tick');
+    assert.deepEqual([stores.services.listForProject(h.project.id).length, stores.applications.listForProject(h.project.id).length], [0, 1]);
 
     // An import: a cluster is neither offered nor the default, and naming one anyway is refused.
     const manifest = { createdAt: '', panel: { version: '0', origin: null }, include: {}, project: { name: 'Moved', description: null, variables: [] }, services: [], applications: [], registries: [], warnings: [] } as unknown as Manifest;

@@ -1,7 +1,7 @@
 /**
  * Advanced: how the app runs once built — the run command, what kind of
  * process it is and how many copies, resource limits, health check, rollout
- * strategy, volumes (or, on a cluster, autoscaling) — each in its own card with its own save; host access
+ * strategy, volumes (and, on a cluster, autoscaling) — each in its own card with its own save; host access
  * for compose stacks; and deletion. A list of the sections stays beside
  * them, so a long page of settings is one click from any of its parts.
  */
@@ -296,8 +296,7 @@ function DangerCard({ app }: { app: ApplicationDto }) {
               confirmLabel: m.common.delete,
               danger: true,
               typeToConfirm: app.name,
-              // On a cluster an application has no volumes to keep or drop.
-              ...(cluster ? {} : { checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData } }),
+              checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData },
             });
             if (result.confirmed) remove.mutate(result.checked);
           }}
@@ -400,7 +399,8 @@ export function AdvancedTab() {
           { id: 'adv-resources', icon: <Cpu aria-hidden="true" />, label: m.advanced.resourcesTitle },
           ...(app.kind === 'web' ? [{ id: 'adv-health', icon: <HeartPulse aria-hidden="true" />, label: m.appSettings.health }] : []),
           { id: 'adv-strategy', icon: <ArrowLeftRight aria-hidden="true" />, label: m.appSettings.strategy },
-          cluster ? { id: 'adv-autoscale', icon: <Scaling aria-hidden="true" />, label: m.kube.app.autoscale } : { id: 'adv-volumes', icon: <HardDrive aria-hidden="true" />, label: m.storage.title },
+          ...(cluster ? [{ id: 'adv-autoscale', icon: <Scaling aria-hidden="true" />, label: m.kube.app.autoscale }] : []),
+          { id: 'adv-volumes', icon: <HardDrive aria-hidden="true" />, label: m.storage.title },
           danger,
         ]}
       />
@@ -410,14 +410,8 @@ export function AdvancedTab() {
         <ResourcesCard app={app} />
         {app.kind === 'web' && <HealthCard app={app} />}
         <StrategyCard app={app} />
-        {cluster ? (
-          <>
-            <AutoscaleCard app={app} />
-            <Callout tone="info">{m.kube.app.noVolumes}</Callout>
-          </>
-        ) : (
-          <VolumesCard app={app} />
-        )}
+        {cluster && <AutoscaleCard app={app} />}
+        <VolumesCard app={app} />
         <DangerCard app={app} />
       </div>
     </div>

@@ -6,6 +6,9 @@
  * runs the command, streams its output to a durable log, and is removed when
  * it exits. A job never overlaps itself; a run that exceeds its timeout is
  * killed and marked failed.
+ *
+ * On a cluster the command runs inside a pod of the application that is running: the same image, variables and
+ * disks, and no container of its own.
  */
 import type { Context } from '../context.ts';
 import { emit } from '../context.ts';
@@ -36,9 +39,6 @@ export class CronRunner {
       // Advance first, so a slow run or a crash cannot fire the same slot twice.
       stores.cron.update(job.id, { nextRunAt: nextRunFor(job.schedule, now, timeZone).toISOString() });
       if (this.active.has(job.id) || stores.cron.isRunning(job.id)) continue;
-      // A run is a Docker container: a job whose application is on a cluster has nowhere to run.
-      const app = stores.applications.get(job.applicationId);
-      if (app !== undefined && isCluster(stores, app.serverId)) continue;
       this.start(job, 'schedule');
     }
   }
@@ -83,9 +83,19 @@ export class CronRunner {
       const resolved = resolveAppEnv(stores, app);
       log.mask(resolved.secrets);
       const env = withPlatformEnv(resolved.env, { TZ: stores.settings.timezone(), PLOY_APP: app.slug, PLOY_CRON_JOB: job.name });
+      log.info(`$ ${job.command}`);
+      if (isCluster(stores, app.serverId)) {
+        // shortcut: on a cluster the job runs inside a live replica, so it needs the application to run and shares its memory; give it a pod of its own when jobs must run while the application is stopped.
+        const result = await this.ctx.kube.pods.run(app, ['sh', '-c', job.command], { timeoutMs: job.timeoutSec * 1000, signal: controller.signal });
+        if (result.stdout !== '') log.write(result.stdout, 'stdout');
+        if (result.stderr !== '') log.write(result.stderr, 'stderr');
+        exitCode = result.exitCode;
+        log.info(exitCode === 0 ? '✓ Finished' : `✗ Exited with code ${exitCode}`);
+        stores.cron.finishRun(run.id, exitCode === 0 ? 'succeeded' : 'failed', exitCode);
+        return;
+      }
       docker = await connections.docker(app.serverId);
       const network = projectNetwork(app.projectId);
-      log.info(`$ ${job.command}`);
 
       await docker.createContainer(name, {
         Image: active.imageTag,

@@ -176,18 +176,23 @@ Ulangach, panel klasterga oʻz Caddy proksisini qoʻyadi va domenlar qaysi manzi
 |---|---|
 | Git, image yoki yuklangan koddan joylashtirish, PR preview | Bazalar va fayl ombori |
 | Domen va HTTPS, oʻzgaruvchilar | Docker Compose va shablonlar |
-| Loglar, terminal, monitoring, rollback | Disklar (volume) va ularning zaxirasi |
-| Mashinalarga yoyilgan replikalar | Cron vazifalar |
-| Yuklamaga qarab replikalarni koʻpaytirish | Zaxira server va jonli nusxa |
+| Loglar, terminal, monitoring, rollback | Zaxira server va jonli nusxa |
+| Mashinalarga yoyilgan replikalar | Server terminali va fayllari |
+| Yuklamaga qarab replikalarni koʻpaytirish | |
+| Disklar (volume), ularning zaxirasi va tiklash | |
+| Cron vazifalar | |
+| Docker serverdagi bazaga ulanish | |
 
 Bilib qoʻying:
 
 - **Koddan yigʻiladigan ilovaga registr kerak.** Image Docker serverda (panel turgan mashinada yoki tanlangan yigʻish serverida) yigʻiladi va registrga yuboriladi, klaster uni oʻsha yerdan oladi. Sozlamalar → Registrlar boʻlimida registrni ulang, soʻng klaster sahifasidagi “Image’lar qayerga boradi” kartasida uni va repozitoriyani tanlang. Tayyor image’dan joylashtirishga registr shart emas.
-- **Baza bilan ulanish.** Bazalar Docker serverda qoladi va klasterdagi ilovaga avtomatik ulanmaydi. Bazaning tashqi portini ochib, manzilini ilova oʻzgaruvchisiga qoʻlda yozish mumkin, lekin bunday ulanish shifrlanmagan boʻladi.
-- **Ilova yozgan fayllar saqlanmaydi.** Klasterda ilovaga disk berilmaydi: pod almashganda u yozgan fayllar yoʻqoladi. Fayllarni bazada yoki fayl omborida saqlang.
+- **Baza bilan ulanish.** Bazalar Docker serverda qoladi. Klasterdagi ilovani bazaga ulash uchun avval bazaning tashqi portini oching, shundan soʻng u ilovaning “Oʻzgaruvchilar” sahifasidagi ulanishlar roʻyxatida chiqadi va `DATABASE_URL` kabi oʻzgaruvchilar serverning tashqi manzili bilan oʻzi yoziladi. Ulanish turgan paytda port yopilmaydi. Bunday ulanish internet orqali oʻtadi va shifrlanmagan: bazaning portini xavfsizlik devorida faqat klaster mashinalariga oching.
+- **Disklar.** Ilovaga qoʻshilgan har bir disk (volume) klasterda `PersistentVolumeClaim` boʻladi, hajmini yaratishda tanlaysiz (odatda 10 GB). Unga klasterda standart `StorageClass` kerak: k3s’da u bor, boshqa klasterda boʻlmasa deploy sababini aytib toʻxtaydi. Disk bitta mashinaga bogʻlanadi, shu sababli diskli ilovaning replikalari imkon boricha shu mashinada turadi. Zaxira va tiklash Docker serverdagidek ishlaydi: fayllarni egalari va huquqlari bilan qisqa muddatli yordamchi pod oʻqiydi va yozadi. Ilovani toʻxtatib turmasdan nusxa olinadi.
+- **Cron vazifalar.** Klasterda vazifa alohida konteynerda emas, ilovaning ishlab turgan podi ichida bajariladi: image, oʻzgaruvchilar va disklar oʻsha. Ilova toʻxtatilgan boʻlsa, vazifa bajarilmaydi va sababi yozib qoʻyiladi.
+- **Eksport.** Loyiha eksportiga klaster ilovasining disklari ham, image’i ham kiradi: image registrdan yigʻish serveriga olinib arxivga yoziladi. Import faqat Docker serverga qilinadi.
 - **Bitta klaster, bitta panel.** Klasterni faqat uni ulagan panel boshqaradi. Boshqa paneldan ulansa, panel unga tegmaydi va “Egallash” tugmasini koʻrsatadi.
 - **80 va 443 portlar.** Klasterda bu portlarni boshqa ingress (masalan, k3s’dagi Traefik) egallagan boʻlsa, panel domenlarga xizmat qila olmaydi va qaysi servis xalaqit berayotganini aytadi.
 - **Mashina oʻchib qolsa.** Bitta mashina javob bermasa, klaster qolganlarida ishlayveradi va server sahifasi qaysi biri oʻchganini koʻrsatadi. Qaytmaydigan mashinani “Mashinalar” kartasidan olib tashlang.
-- **Qoʻshilgan mashinalarning sertifikati.** k3s sertifikatlari bir yil amal qiladi va faqat k3s qayta ishga tushganda yangilanadi. Panel bosh mashinada buni oʻzi qiladi, qoʻshilgan mashinalarni esa yiliga kamida bir marta qayta ishga tushiring (reboot yoki `systemctl restart k3s-agent`).
+- **Mashinalarning sertifikati.** k3s sertifikatlari bir yil amal qiladi va faqat k3s qayta ishga tushganda yangilanadi. Panel buni oʻzi qiladi: bosh mashinada k3s’ni, qoʻshilgan mashinalarda esa `k3s-agent`ni muddat tugashidan taxminan ikki yarim oy oldin qayta ishga tushiradi. Ilovalar bu paytda ishlab turaveradi. Qoʻshilgan mashinada buni klasterning oʻzi ishga tushiradigan qisqa muddatli pod bajaradi, panelga u mashinaning SSH maʼlumoti kerak emas.
 - **Oʻchirish.** Klasterni paneldan oʻchirganda panel yaratgan hamma narsa klasterdan olib tashlanadi. k3s’ning oʻzi mashinada qoladi, uni `/usr/local/bin/k3s-uninstall.sh` oʻchiradi.
 

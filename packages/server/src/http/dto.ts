@@ -446,6 +446,7 @@ export function volumeDto(ctx: Context, volume: VolumeRecord, latest?: VolumeBac
     applicationId: volume.applicationId,
     name: volume.name,
     mountPath: volume.mountPath,
+    sizeGb: volume.sizeGb,
     createdAt: volume.createdAt,
     backupSchedule: volume.backupSchedule,
     backupRetention: volume.backupRetention,

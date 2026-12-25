@@ -1,7 +1,7 @@
 /** A scheduled backup is proven by restoring it, beside a stand-in for Docker that remembers what it was asked. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DockerClient } from '../docker/client.ts';
@@ -57,6 +57,8 @@ test('a scheduled backup is restored into a throwaway container once a week, and
     const { id } = await ctx.services.backup(stores.services.get(service.id)!, trigger);
     while (stores.backups.get(id)!.status === 'running') await new Promise((resolve) => setTimeout(resolve, 5));
     await new Promise((resolve) => setTimeout(resolve, 60));
+    // The check that a scheduled backup starts: waited for, not given a time that a busy machine may not keep.
+    await (ctx.services as unknown as { checks: Promise<void> }).checks;
     return stores.backups.get(id)!;
   };
 
@@ -67,7 +69,7 @@ test('a scheduled backup is restored into a throwaway container once a week, and
   assert.equal((await backup('manual')).checkedAt, null, 'only scheduled ones');
 
   const good = await backup('schedule');
-  assert.ok(good.checkedAt !== null && good.errorMessage === null);
+  assert.ok(good.checkedAt !== null && good.errorMessage === null, JSON.stringify(good));
   assert.equal(created.length, 1);
   const { name, spec } = created[0]!;
   assert.ok(name !== 'ploy-db' && restoredIn.every((target) => target === name), 'never into the database itself');
@@ -90,5 +92,22 @@ test('a scheduled backup is restored into a throwaway container once a week, and
   assert.match(short.errorMessage ?? '', /only 10 of 1000 bytes came back/);
   assert.equal(reported.length, 1);
   assert.equal(stores.backups.isCheckDue(service.id), false, 'followed up tomorrow, not at the next backup');
+
+  // A file that is no longer what was saved never reaches the engine: not every engine would notice.
+  const whole = readFileSync(ctx.services.backupFile(service, good)!);
+  const asked = restoredIn.length;
+  await ctx.services.restore(stores.services.get(service.id)!, good);
+  assert.equal(restoredIn.at(-1), 'ploy-db');
+  const damaged = Buffer.from(whole);
+  damaged[Math.floor(damaged.length / 2)]! ^= 0xff;
+  writeFileSync(ctx.services.backupFile(service, good)!, damaged);
+  const before = restoredIn.length;
+  await assert.rejects(ctx.services.restore(stores.services.get(service.id)!, good), /Restore failed: the backup file is damaged/);
+  assert.equal(restoredIn.length, before, 'the engine was not asked');
+  assert.equal(before, asked + 1);
+  // One from before the digest was kept is restored as it always was.
+  stores.db.run('UPDATE backups SET sha256 = NULL WHERE id = ?', good.id);
+  await ctx.services.restore(stores.services.get(service.id)!, stores.backups.get(good.id)!);
+  assert.equal(restoredIn.length, before + 1);
   stores.db.close();
 });

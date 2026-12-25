@@ -28,6 +28,7 @@ import type { MetricsCollector } from './metrics/collector.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { PreviewManager } from './previews/manager.ts';
 import type { KubeClusters } from './kube/cluster.ts';
+import type { KubeDisks } from './kube/disks.ts';
 import type { KubePods } from './kube/pods.ts';
 import type { KubeProxy } from './kube/proxy.ts';
 import type { KubeWorkloads } from './kube/workloads.ts';
@@ -54,7 +55,7 @@ export interface Context {
   connections: ConnectionManager;
   proxy: ProxyManager;
   /** Kubernetes clusters as a place to run applications: what the Docker client is for the other servers. */
-  kube: { workloads: KubeWorkloads; pods: KubePods; proxy: KubeProxy; clusters: KubeClusters };
+  kube: { workloads: KubeWorkloads; pods: KubePods; disks: KubeDisks; proxy: KubeProxy; clusters: KubeClusters };
   servers: ServerManager;
   failover: Failover;
   panelStandby: PanelStandby;

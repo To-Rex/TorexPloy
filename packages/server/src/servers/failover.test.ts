@@ -76,7 +76,7 @@ async function panel() {
     actions.push(`restore ${record.slug} ${backup.startedAt.slice(0, 10)}`);
     await state.restore(backup.id);
   };
-  ctx.volumeBackups.replace = async (_docker, _app, record) => void actions.push(`files into ${record.dockerVolume}`);
+  ctx.volumeBackups.replace = async (_app, record) => void actions.push(`files into ${record.dockerVolume}`);
   ctx.notifier.serverMoved = (_server, _target, report) => void reports.push(report);
   ctx.domains.followUp = () => undefined;
   ctx.domains.check = async () => undefined;

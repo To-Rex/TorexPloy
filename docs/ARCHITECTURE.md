@@ -715,9 +715,21 @@ log oqimi, WebSocket exec).
 - **Kuzatish.** Reconciler har 15 soniyada klasterni koʻradi: yoʻqolgan Deployment qayta joylashtiriladi,
   crash-loop `crashed` boʻladi, egasiz qolgan obyektlar oʻchiriladi. Loglar, terminal va metrikalar (`kube/pods.ts`)
   podlardan olinadi; metrikalar uchun klasterda metrics API boʻlishi kerak.
-- **Cheklovlar** (ataylab): bazalar, Compose, shablonlar, disklar, cron vazifalar, zaxira server va host shell
-  klasterda rad etiladi (sabab `kubernetes`); ilovaga PVC berilmaydi; HTTP/3 yoʻq; registrga yuborilgan teglar
-  oʻchirilmaydi.
+- **Disklar** (`kube/disks.ts`, `kube/workloads.ts`). Ilovaning har bir volume’i `vol-…` nomli RWO
+  `PersistentVolumeClaim`: standart `StorageClass` boʻlmasa deploy `no_storage_class` bilan rad etiladi, claim hech
+  qachon qayta yozilmaydi va faqat maʼlumot bilan oʻchirish soʻralganda olib tashlanadi. Diskli podlar bir mashinaga
+  yumshoq `podAffinity` bilan tortiladi, boʻsh diskni init konteyner ilova foydalanuvchisiga ochadi. Zaxira, tekshiruv,
+  tiklash va eksport ilova podlariga tegmaydi: proksi image’idan qisqa muddatli yordamchi pod diskni ulab, `tar`
+  oqimini exec orqali beradi yoki oladi.
+- **Bazaga ulanish** (`deploy/env.ts`). Klaster ilovasi loyiha tarmogʻida emas: ulanish faqat tashqi porti ochiq
+  servisga ruxsat etiladi (aks holda `service_private`) va manzil serverning tashqi IP’si bilan port boʻladi; ulanish
+  turganda portni yopish `service_linked` bilan rad etiladi.
+- **Cron** (`jobs/cron.ts`). Klasterda vazifa ilovaning ishlab turgan podi ichida `pods.run` bilan bajariladi.
+- **Sertifikatlar** (`kube/cluster.ts`). k3s qatorida panel bosh mashinadagi k3s’ni SSH orqali, qoʻshilgan
+  mashinalardagi `k3s-agent`ni esa oʻsha mashinada ishga tushadigan imtiyozli pod (`nsenter`) orqali qayta ishga
+  tushiradi; qachon qilingani node’ning `ploy.agent-started` annotatsiyasida turadi.
+- **Cheklovlar** (ataylab): bazalar, Compose, shablonlar, zaxira server va host shell klasterda rad etiladi
+  (sabab `kubernetes`); HTTP/3 yoʻq; registrga yuborilgan teglar oʻchirilmaydi.
 
 Birlik testlari `kube/fake.fixture.ts` dagi oʻrinbosar API server bilan ishlaydi. Haqiqiy klasterni
 `scripts/live/kube.ts` sinaydi (8.1).
@@ -1041,11 +1053,15 @@ Birlik testlari Docker va SSH oʻrnida oʻrinbosarlardan foydalanadi. Haqiqiy na
 `.github/workflows/live.yml` toza mashinaga panelni `deploy/install.sh` bilan oʻrnatadi, har biri oʻz Docker’iga ega
 uchta “server” ni SSH paroli orqali ulaydi, deploy, terminal, katta arxiv, zaxira, uzilish va panelning boshqa mashinada
 tiklanishini oxirigacha bajaradi. U administrator yaratadi va maʼlumotni oʻchiradi: ishlab turgan panelda hech qachon ishga tushirilmaydi.
+Sinov uch qismga boʻlingan va workflow ularni uchta mashinada bir vaqtda yurgizadi: `one` (bitta serverdagi ishlar:
+yigʻish, terminal, arxiv, zaxiralar), `fleet` (bir necha server: boshqa serverda yigʻish, serverning oʻlishi, jonli
+nusxa) va `panel` (panel mashinasining yoʻqolishi). Qismsiz `node scripts/live/live.ts` hammasini ketma-ket bajaradi.
 
 Kubernetes uchun shu workflow’ning ikkinchi job’i `scripts/live/kube.ts` ni yurgizadi: rasmiy `rancher/k3s`
 image’idan ikki mashinali klaster kubeconfig bilan ulanadi (image va registr orqali yigʻilgan ilova, ikki mashinada
 uch replika, log, terminal, metrika, uzilishsiz yangilash, muvaffaqiyatsiz versiya, rollback, toʻxtatish, crash,
-autoscaler, oʻchirish), va ikkita systemd mashinasiga panel k3s’ni oʻzi oʻrnatib, ikkinchisini klasterga qoʻshadi.
+autoscaler, disk va uning zaxirasidan tiklash, Docker serverdagi bazaga ulanish, oʻchirish), va ikkita systemd
+mashinasiga panel k3s’ni oʻzi oʻrnatib, ikkinchisini klasterga qoʻshadi hamda uning `k3s-agent`ini qayta ishga tushiradi.
 
 - Unit: kripto (RFC 6238 vektorlari), cron, tar (tizim `tar` bilan tekshiriladi), stack aniqlash, env.
 - Protokol: Docker client unix socket'dagi server bilan (version negotiation, demux, xato semantikasi).

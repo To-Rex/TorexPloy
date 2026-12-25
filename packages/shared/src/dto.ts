@@ -812,6 +812,8 @@ export interface VolumeDto {
   applicationId: string;
   name: string;
   mountPath: string;
+  /** The size of the disk asked of a Kubernetes cluster, in GiB; null on a Docker server, where a volume has none. */
+  sizeGb: number | null;
   createdAt: string;
   /** Cron expression in the instance time zone; null: backed up by hand only. */
   backupSchedule: string | null;

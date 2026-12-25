@@ -210,8 +210,7 @@ export function AppLayout() {
       confirmLabel: m.common.delete,
       danger: true,
       typeToConfirm: data.name,
-      // On a cluster an application has no volumes to keep or drop.
-      ...(cluster ? {} : { checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData } }),
+      checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData },
     });
     if (result.confirmed) remove.mutate(result.checked);
   };
@@ -302,8 +301,8 @@ export function AppLayout() {
                 { to: `${base}/deployments`, label: m.app.tabs.deployments, icon: <Rocket aria-hidden="true" /> },
                 { to: `${base}/logs`, label: m.app.tabs.logs, icon: <ScrollText aria-hidden="true" /> },
                 { to: `${base}/monitoring`, label: m.app.tabs.monitoring, icon: <Activity aria-hidden="true" /> },
-                // Compose stacks declare their own jobs in the file; a cluster runs none.
-                ...(compose || preview || cluster ? [] : [{ to: `${base}/schedules`, label: m.app.tabs.schedules, icon: <CalendarClock aria-hidden="true" /> }]),
+                // Compose stacks declare their own jobs in the file.
+                ...(compose || preview ? [] : [{ to: `${base}/schedules`, label: m.app.tabs.schedules, icon: <CalendarClock aria-hidden="true" /> }]),
                 ...(preview ? [] : [{ to: `${base}/advanced`, label: m.app.tabs.advanced, icon: <SlidersHorizontal aria-hidden="true" /> }]),
               ]}
             />

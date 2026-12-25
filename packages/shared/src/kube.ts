@@ -42,11 +42,11 @@ export const KUBE_NODE_REASONS = ['kube_node_network', 'kube_node_running', 'kub
 export type KubeNodeReason = (typeof KUBE_NODE_REASONS)[number];
 
 /** Why a deployment to a cluster failed, beyond the reasons every deployment has. */
-export const KUBE_DEPLOY_REASONS = ['unschedulable', 'push_failed', 'kube_registry_missing', 'kube_arch_mismatch', 'name_taken'] as const;
+export const KUBE_DEPLOY_REASONS = ['unschedulable', 'push_failed', 'kube_registry_missing', 'kube_arch_mismatch', 'name_taken', 'no_storage_class'] as const;
 export type KubeDeployReason = (typeof KUBE_DEPLOY_REASONS)[number];
 
 /** Why a request was refused: `kubernetes` and `not_docker` for what only a Docker server can do, `not_kubernetes` for what only a cluster can. */
-export const KUBE_REFUSALS = ['kubernetes', 'not_docker', 'not_kubernetes', 'kube_metrics_missing', 'registry_in_use', 'registry_local'] as const;
+export const KUBE_REFUSALS = ['kubernetes', 'not_docker', 'not_kubernetes', 'kube_metrics_missing', 'registry_in_use', 'registry_local', 'service_private'] as const;
 export type KubeRefusal = (typeof KUBE_REFUSALS)[number];
 
 /** Why a cluster that works cannot serve domains yet (`ServerDto.kubernetes.issue`). */

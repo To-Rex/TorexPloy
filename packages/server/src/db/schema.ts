@@ -1551,6 +1551,16 @@ CREATE INDEX idx_servers_team ON servers(team_id);
 ALTER TABLE applications ADD COLUMN autoscale_max INTEGER;
 `,
   },
+  {
+    version: 31,
+    name: 'backup_digest_and_cluster_disks',
+    sql: `
+-- What a backup file must still be when it is restored; NULL for one taken before this was kept.
+ALTER TABLE backups ADD COLUMN sha256 TEXT;
+-- A volume on a cluster is a disk of a size, asked of the cluster; NULL on a Docker server, where a volume has none.
+ALTER TABLE volumes ADD COLUMN size_gb INTEGER;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

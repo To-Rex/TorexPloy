@@ -129,6 +129,8 @@ export class KubeProxy {
   private readonly rejected = new Map<string, string>();
   /** Per server, the config handed to a reload whose outcome never arrived: Caddy may run it, whatever the ConfigMap says was accepted. */
   private readonly unsettled = new Map<string, string>();
+  /** Servers whose pods were asked, once since the panel started, what they were last told to load. */
+  private readonly recalled = new Set<string>();
   private readonly versions = new Map<string, { uid: string; version: string }>();
 
   constructor(deps: { stores: Stores; connections: ConnectionManager; config: AppConfig; logger: Logger; installation: string }) {
@@ -193,6 +195,12 @@ export class KubeProxy {
     const accepted = stored(map, ACCEPTED, ANNOTATION_ACCEPTED);
     if (live === null || map === null) await this.ensure(server, config);
     else if (map.metadata?.annotations?.[ANNOTATION_NEXT] !== fresh.hash) await this.write(client, fresh, accepted ?? fresh);
+    // A panel that was restarted while a reload was under way no longer knows of it; the pod it told still carries the hash.
+    if (accepted?.hash === fresh.hash && live !== null && map !== null && !this.recalled.has(server.id)) {
+      const told = await this.told(client);
+      if (!this.unsettled.has(server.id) && told.some((hash) => hash !== fresh.hash)) this.unsettled.set(server.id, told.find((hash) => hash !== fresh.hash)!);
+      this.recalled.add(server.id);
+    }
     if (accepted?.hash === fresh.hash && (this.unsettled.get(server.id) ?? fresh.hash) === fresh.hash) return true;
     if (this.rejected.get(server.id) === fresh.hash) return false;
 
@@ -202,6 +210,8 @@ export class KubeProxy {
     await client.patch(inNamespace('pods', pod.name), { metadata: { annotations: { [ANNOTATION_CONFIG]: fresh.hash } } });
     this.unsettled.set(server.id, fresh.hash);
     const result = await this.exec(client, pod.name, ['sh', '-c', RELOAD_SCRIPT, 'sh', fresh.hash], RELOAD_TIMEOUT_MS);
+    // Either verdict of Caddy is an outcome this panel saw itself.
+    if (result.exitCode === 0 || result.exitCode === 1) this.recalled.add(server.id);
     if (result.exitCode === 0) {
       await this.write(client, fresh, fresh);
       this.unsettled.delete(server.id);
@@ -331,6 +341,12 @@ export class KubeProxy {
   }
 
   /** The pods of the proxy that are not on their way out, newest first: an evicted one stays listed behind its successor. */
+  /** The configs the proxy's pods were last told to load, by their hashes; a pod that was told nothing runs the accepted one. */
+  private async told(client: KubeClient): Promise<string[]> {
+    const list = await client.get<{ items?: { metadata?: { deletionTimestamp?: string; annotations?: Record<string, string> } }[] }>(inNamespace('pods'), { labelSelector: `${LABEL_ROLE}=proxy` });
+    return (list?.items ?? []).flatMap((raw) => (raw.metadata?.deletionTimestamp === undefined ? [raw.metadata?.annotations?.[ANNOTATION_CONFIG]] : [])).filter((hash) => hash !== undefined);
+  }
+
   private async pods(client: KubeClient): Promise<KubePod[]> {
     const list = await client.get<{ items?: { metadata?: { deletionTimestamp?: string } }[] }>(inNamespace('pods'), { labelSelector: `${LABEL_ROLE}=proxy` });
     return (list?.items ?? [])

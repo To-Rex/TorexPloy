@@ -42,7 +42,7 @@ import {
   LABEL_TEAM,
   projectNetwork,
 } from '../docker/naming.ts';
-import { kubeName } from '../kube/names.ts';
+import { kubeDisks, kubeName } from '../kube/names.ts';
 import type { KubePull } from '../kube/workloads.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { DEFAULT_APP_PORT } from '../proxy/manager.ts';
@@ -619,8 +619,10 @@ export class Deployer {
       command: command === null ? null : ['sh', '-c', command],
       arch,
       pull,
+      disks: kubeDisks(stores, app),
       activeDeploymentId: previous?.id ?? null,
       activePort: previous?.port ?? null,
+      activePull: previous?.imageTag == null ? null : kubePull(stores, app.teamId, previous.imageTag),
       log: (line) => {
         log.info(line);
         if (applied) return;
@@ -1043,8 +1045,10 @@ export class Deployer {
     if (cluster !== undefined) {
       try {
         await this.cancelledEnded(app.id);
+        this.ctx.kube.pods.forget(app.id);
         requireReady(cluster);
         await this.ctx.kube.workloads.remove(app);
+        if (removeVolumes) for (const disk of kubeDisks(this.ctx.stores, app)) await this.ctx.kube.workloads.removeDisk(app, disk.claim);
       } catch (error) {
         // What stays on a cluster that does not answer has no row any more: the reconciler removes it once the cluster is back.
         this.ctx.logger.warn('Could not clean up application workloads', { applicationId: app.id, error: errorMessage(error) });

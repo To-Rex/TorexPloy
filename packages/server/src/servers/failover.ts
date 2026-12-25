@@ -272,7 +272,7 @@ export class Failover {
         const backup = pick(volumeBackups(stores, volume.id), attempt);
         if (backup === undefined) throw new Error(`The volume ${volume.name} of ${app.name} has no backup any more`);
         await docker.ensureVolume(volume.dockerVolume, { [LABEL_MANAGED]: 'true', [LABEL_APP]: app.id });
-        await this.ctx.volumeBackups.replace(docker, app, volume, backup);
+        await this.ctx.volumeBackups.replace(app, volume, backup, docker);
         restored.push({ name: app.name, at: backup.startedAt });
       }
     }

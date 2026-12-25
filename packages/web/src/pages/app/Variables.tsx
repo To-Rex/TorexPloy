@@ -36,9 +36,9 @@ export function EnvironmentTab() {
   const unlink = useAction((linkId: string) => api.delete(`/api/applications/${app.id}/links/${linkId}`), { success: m.variables.unlinked, invalidate });
 
   const linkedIds = new Set((links.data ?? []).map((item) => item.serviceId));
-  const candidates = (project.data?.services ?? []).filter((service) => service.serverId === app.serverId && !linkedIds.has(service.id));
-  // No service runs on a cluster, so there is nothing to link: the card says how to reach a database by hand.
+  // No service runs on a cluster: an application there reaches one on a Docker server over its public port.
   const cluster = app.serverKind === 'kubernetes';
+  const candidates = (project.data?.services ?? []).filter((service) => (cluster ? service.publicPort !== null : service.serverId === app.serverId) && !linkedIds.has(service.id));
 
   return (
     <>
@@ -53,22 +53,20 @@ export function EnvironmentTab() {
         title={m.variables.links}
         description={cluster ? m.kube.app.links : m.variables.linksHint}
         actions={
-          cluster ? undefined : (
-            <Button
-              icon={<Link2 />}
-              disabled={candidates.length === 0}
-              title={candidates.length === 0 ? m.variables.noServices : undefined}
-              onClick={() => {
-                setServiceId(candidates[0]?.id ?? '');
-                setLinking(true);
-              }}
-            >
-              {m.variables.link}
-            </Button>
-          )
+          <Button
+            icon={<Link2 />}
+            disabled={candidates.length === 0}
+            title={candidates.length === 0 ? (cluster ? m.reasons.kube.service_private : m.variables.noServices) : undefined}
+            onClick={() => {
+              setServiceId(candidates[0]?.id ?? '');
+              setLinking(true);
+            }}
+          >
+            {m.variables.link}
+          </Button>
         }
       >
-        {cluster ? undefined : (links.data ?? []).length > 0 ? (
+        {(links.data ?? []).length > 0 ? (
           <div className="list">
             {links.data!.map((item) => (
               <div key={item.id} className="list__row">
@@ -89,7 +87,7 @@ export function EnvironmentTab() {
             ))}
           </div>
         ) : (
-          <p className="muted" style={{ fontSize: 'var(--text-sm)' }}>{candidates.length === 0 ? m.variables.noServices : m.variables.noLinks}</p>
+          <p className="muted" style={{ fontSize: 'var(--text-sm)' }}>{candidates.length > 0 ? m.variables.noLinks : cluster ? m.reasons.kube.service_private : m.variables.noServices}</p>
         )}
       </Card>
       <Dialog

@@ -366,6 +366,8 @@ export interface VolumeRecord {
   backupDestinationId: string | null;
   /** Pause the application's containers while the copy is taken. */
   backupPause: boolean;
+  /** The size asked of a cluster for the disk; null on a Docker server. */
+  sizeGb: number | null;
 }
 
 export interface VolumeBackupPolicy {
@@ -387,6 +389,7 @@ function mapVolume(row: Row): VolumeRecord {
     backupRetention: num(row.backup_retention ?? 7),
     backupDestinationId: strOrNull(row.backup_destination_id),
     backupPause: bool(row.backup_pause ?? 0),
+    sizeGb: numOrNull(row.size_gb),
   };
 }
 
@@ -397,15 +400,16 @@ export class VolumeStore {
     this.db = db;
   }
 
-  create(applicationId: string, name: string, mountPath: string, dockerVolume: string): VolumeRecord {
+  create(applicationId: string, name: string, mountPath: string, dockerVolume: string, sizeGb: number | null = null): VolumeRecord {
     const id = newId('vol');
     this.db.run(
-      'INSERT INTO volumes (id, application_id, name, mount_path, docker_volume, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO volumes (id, application_id, name, mount_path, docker_volume, size_gb, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       id,
       applicationId,
       name,
       mountPath,
       dockerVolume,
+      sizeGb,
       nowIso(),
     );
     return this.get(id)!;
@@ -864,6 +868,8 @@ export interface BackupRecord {
   remoteKey: string | null;
   /** When this backup was restored into a throwaway container and came back whole. */
   checkedAt: string | null;
+  /** Of the file as it was written; null for a backup from before this was kept. */
+  sha256: string | null;
 }
 
 function mapBackup(row: Row): BackupRecord {
@@ -880,6 +886,7 @@ function mapBackup(row: Row): BackupRecord {
     remoteDestinationId: strOrNull(row.remote_destination_id),
     remoteKey: strOrNull(row.remote_key),
     checkedAt: strOrNull(row.checked_at),
+    sha256: strOrNull(row.sha256),
   };
 }
 
@@ -915,12 +922,13 @@ export class BackupStore {
     return this.db.get("SELECT 1 FROM backups WHERE service_id = ? AND status = 'running'", serviceId) !== undefined;
   }
 
-  finish(id: string, result: { status: 'succeeded' | 'failed'; filePath?: string | null; sizeBytes?: number | null; error?: string | null }): void {
+  finish(id: string, result: { status: 'succeeded' | 'failed'; filePath?: string | null; sizeBytes?: number | null; sha256?: string | null; error?: string | null }): void {
     this.db.run(
-      'UPDATE backups SET status = ?, file_path = ?, size_bytes = ?, error_message = ?, finished_at = ? WHERE id = ?',
+      'UPDATE backups SET status = ?, file_path = ?, size_bytes = ?, sha256 = ?, error_message = ?, finished_at = ? WHERE id = ?',
       result.status,
       result.filePath ?? null,
       result.sizeBytes ?? null,
+      result.sha256 ?? null,
       result.error?.slice(0, 2_000) ?? null,
       nowIso(),
       id,

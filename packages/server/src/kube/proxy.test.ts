@@ -35,13 +35,16 @@ async function setup(t: TestContext, options: { storageClass?: boolean; nodes?: 
       : stores.servers.createKube({ teamId: team.id, name: 'Cluster', sealedKubeconfig: 'sealed' });
   const client = new KubeClient(fake.access);
   const lines: { level: LogLevel; line: string }[] = [];
-  const proxy = new KubeProxy({
-    stores,
-    connections: { kube: async () => client } as unknown as ConnectionManager,
-    config: { proxyImage: 'caddy:2.11-alpine' } as AppConfig,
-    logger: createLogger({ level: 'debug', json: true, write: (line, level) => lines.push({ level, line }) }),
-    installation: 'inst_this_panel',
-  });
+  /** The proxy as a panel that has just started knows it: with nothing in its memory. */
+  const started = (): KubeProxy =>
+    new KubeProxy({
+      stores,
+      connections: { kube: async () => client } as unknown as ConnectionManager,
+      config: { proxyImage: 'caddy:2.11-alpine' } as AppConfig,
+      logger: createLogger({ level: 'debug', json: true, write: (line, level) => lines.push({ level, line }) }),
+      installation: 'inst_this_panel',
+    });
+  const proxy = started();
   t.after(async () => {
     client.close();
     await fake.close();
@@ -51,7 +54,7 @@ async function setup(t: TestContext, options: { storageClass?: boolean; nodes?: 
     assert.ok(found, `${kind} ${name} exists`);
     return found;
   };
-  return { fake, proxy, server, lines, object, at: (level: LogLevel) => lines.filter((entry) => entry.level === level) };
+  return { fake, proxy, started, server, lines, object, at: (level: LogLevel) => lines.filter((entry) => entry.level === level) };
 }
 
 /** The proxy only carries the config, so any text will do. */
@@ -187,14 +190,39 @@ test('on a k3s row the proxy stays on the server machine', async (t) => {
   assert.deepEqual(fake.all('Pod', NS).map((pod) => pod.spec.nodeName), ['node-1']);
 });
 
-test('sync with nothing new reads twice and writes nothing', async (t) => {
+test('sync with nothing new reads twice and writes nothing; the first one after a start also asks the pods what they were told', async (t) => {
   const { fake, proxy, server } = await setup(t);
   await proxy.ensure(server, config('one'));
   fake.settle();
+  const first = fake.calls.length;
+  await proxy.sync(server, config('one'));
+  assert.deepEqual(trail(fake, first).sort(), [`GET configmaps/${NAME}`, `GET deployments/${NAME}`, `GET ${NS}/pods`]);
   const from = fake.calls.length;
   await proxy.sync(server, config('one'));
   assert.deepEqual(trail(fake, from).sort(), [`GET configmaps/${NAME}`, `GET deployments/${NAME}`]);
   assert.equal(fake.execs.length, 0);
+});
+
+test('a panel that was restarted while a reload was under way finds it written on the pod, and has the accepted config loaded again', async (t) => {
+  const { fake, proxy, started, server, object } = await setup(t);
+  await proxy.ensure(server, config('one'));
+  fake.settle();
+  playPod(fake);
+  await proxy.sync(server, config('one'));
+  // The outcome of this reload never arrives, and the panel is restarted before it asks again.
+  fake.exec = (session) => session.drop();
+  await proxy.sync(server, config('two'));
+  assert.deepEqual(held(object('ConfigMap')), { next: config('two'), accepted: config('one') });
+  const execs = fake.execs.length;
+
+  const again = started();
+  playPod(fake);
+  // Back to the config that was accepted: Caddy may run the other one, so this is a reload and not "nothing new".
+  assert.equal(await again.sync(server, config('one')), true);
+  assert.equal(fake.execs.length, execs + 1);
+  assert.deepEqual(held(object('ConfigMap')), { next: config('one'), accepted: config('one') });
+  assert.equal(await again.sync(server, config('one')), true);
+  assert.equal(fake.execs.length, execs + 1, 'and then it is settled');
 });
 
 test('sync offers a new config, has the running pod reload it, and only then makes it the accepted one', async (t) => {

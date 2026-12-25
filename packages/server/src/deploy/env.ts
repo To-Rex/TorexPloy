@@ -10,7 +10,7 @@
  * work without copying secrets around.
  */
 import { catalogEntry, linkEnv } from '../services/catalog.ts';
-import type { ApplicationRecord, Stores } from '../store/index.ts';
+import type { ApplicationRecord, ServiceRecord, Stores } from '../store/index.ts';
 
 export interface ResolvedEnv {
   env: Record<string, string>;
@@ -45,6 +45,22 @@ export function expandReferences(env: Record<string, string>, base: Record<strin
   return out;
 }
 
+/** Where a server is reached from outside, for what does not run on it. */
+export function publicHost(stores: Pick<Stores, 'servers'>, serverId: string): string | null {
+  const server = stores.servers.get(serverId);
+  return server?.publicIp ?? server?.host ?? null;
+}
+
+/**
+ * Where an application reaches a service it is linked to. On the same server that is the service's name in the
+ * project's network. An application on a cluster is not in that network: it goes to the public port of the
+ * service's server, which the link was only allowed with.
+ */
+export function linkAddress(stores: Pick<Stores, 'servers'>, app: Pick<ApplicationRecord, 'serverId'>, service: Pick<ServiceRecord, 'serverId' | 'slug' | 'internalPort' | 'publicPort'>): [host: string, port: number] {
+  const host = service.serverId === app.serverId || service.publicPort === null ? null : publicHost(stores, service.serverId);
+  return host === null ? [service.slug, service.internalPort] : [host, service.publicPort!];
+}
+
 export function resolveAppEnv(stores: Stores, app: ApplicationRecord): ResolvedEnv {
   const merged: Record<string, string> = {};
   const inherited: { key: string; source: string }[] = [];
@@ -56,7 +72,8 @@ export function resolveAppEnv(stores: Stores, app: ApplicationRecord): ResolvedE
     const service = stores.services.get(link.serviceId);
     if (service === undefined) continue;
     const entry = catalogEntry(service.type);
-    const vars = linkEnv(entry, service.credentials, service.slug, service.internalPort, link.prefix);
+    const [host, port] = linkAddress(stores, app, service);
+    const vars = linkEnv(entry, service.credentials, host, port, link.prefix);
     for (const [key, value] of Object.entries(vars)) {
       merged[key] = value;
       inherited.push({ key, source: service.name });

@@ -16,7 +16,7 @@ import { isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { AddKubeNodeInput, KubeNodeReason, KubeServerReason, ServerStatus } from '@ploy/shared';
-import { LABEL_MANAGED } from '../docker/naming.ts';
+import { LABEL_MANAGED, LABEL_ROLE } from '../docker/naming.ts';
 import type { AppConfig } from '../lib/config.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import type { Logger } from '../lib/logger.ts';
@@ -54,12 +54,27 @@ export interface KubeWaits {
   pingMs: number;
   /** For the API to answer the periodic check. */
   readyMs: number;
+  /** For a machine's agent to have started again. */
+  agentMs?: number;
 }
 
 const WAITS: KubeWaits = { pollMs: 2_000, nodesMs: 180_000, storageMs: 120_000, proxyMs: 600_000, claimMs: 300_000, addressMs: 60_000, pingMs: 30_000, readyMs: 5_000 };
 const INSTALL_TIMEOUT_MS = 15 * 60_000;
 /** k3s renews what ends within 120 days whenever it starts, so a restart this close to the end always does. */
 const RENEW_MS = 60 * 24 * 3_600_000;
+/**
+ * A machine that joined has certificates of its own, for a year, and k3s renews them only when its agent starts
+ * (and only those that end within 90 days, or 120 in newer releases). This long after its last start the agent
+ * is started again: inside that window on every release, with ten weeks to spare.
+ */
+const AGENT_RENEW_MS = 290 * 24 * 3_600_000;
+/** After a restart that failed, how long until the next try. */
+const AGENT_RETRY_MS = 6 * 3_600_000;
+const AGENT_RESTART_MS = 180_000;
+/** On a node: when the panel last started its agent again. Set to an earlier time, it asks for a restart now. */
+export const ANNOTATION_AGENT_STARTED = 'ploy.agent-started';
+/** Run in the machine's own namespaces, as its root: the pods on it keep running while the agent starts again. */
+const RESTART_AGENT = 'if [ -x /sbin/openrc-run ]; then rc-service k3s-agent restart; else systemctl restart k3s-agent; fi';
 /** Less than this is not the 2 GB k3s asks for: a machine sold as 2 GB reports a little under. */
 const MIN_MEMORY_KB = 1.7 * 1024 * 1024;
 const K3S_VERSION = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\+k3s\d+$/;
@@ -236,7 +251,7 @@ function refusal(machine: Machine): { reason: KubeServerReason; text: string } |
 }
 
 interface RawNode {
-  metadata?: { name?: string; labels?: Record<string, string> };
+  metadata?: { name?: string; labels?: Record<string, string>; annotations?: Record<string, string>; creationTimestamp?: string };
   spec?: { podCIDR?: string };
   status?: {
     capacity?: { cpu?: string; memory?: string };
@@ -284,6 +299,9 @@ export class KubeClusters {
   private readonly waits: KubeWaits;
   /** Per cluster, CPU counters made from the rates the metrics API gives. */
   private readonly cpu = new Map<string, { at: number; idle: number; total: number }>();
+  /** Clusters whose agents are being started again, and when a node's restart last failed. */
+  private readonly renewing = new Set<string>();
+  private readonly renewFailed = new Map<string, number>();
 
   constructor(deps: {
     stores: Stores;
@@ -576,9 +594,83 @@ export class KubeClusters {
       // Asked every time: a cluster that was upgraded says so here, and a machine that joins gets the server's release.
       const version = (await client.request<{ gitVersion: string }>('GET', '/version')).gitVersion;
       const addressChanged = await this.record(server, client, await this.proxy.state(server), version, expiresAt);
+      // Not waited for: a restart takes longer than a look at the cluster should.
+      if (server.kubeInstall === 'k3s') void this.renewAgents(server, client);
       return { addressChanged, expiring: server.kubeInstall === 'k3s' && expiresAt !== null && Date.parse(expiresAt) - Date.now() < RENEW_MS };
     } catch (error) {
       throw this.plain(error);
+    }
+  }
+
+  /**
+   * Starts the k3s agent again on the machines that joined long enough ago for their certificates to be near their
+   * end: the panel keeps no login for them, so a pod that the cluster itself runs on the machine does it. One
+   * machine at a time, and never the server, whose k3s the panel restarts over SSH. Never rejects.
+   */
+  async renewAgents(server: ServerRecord, client: KubeClient): Promise<void> {
+    if (this.renewing.has(server.id)) return;
+    this.renewing.add(server.id);
+    try {
+      const list = await client.request<{ items?: RawNode[] }>('GET', kubePath('api', 'v1', 'nodes'));
+      for (const raw of list.items ?? []) {
+        const node = readNode(raw);
+        const since = Date.parse(raw.metadata?.annotations?.[ANNOTATION_AGENT_STARTED] ?? raw.metadata?.creationTimestamp ?? '');
+        const failed = this.renewFailed.get(`${server.id} ${node.name}`) ?? 0;
+        if (node.controlPlane || !node.ready || Number.isNaN(since) || Date.now() - since < AGENT_RENEW_MS || Date.now() - failed < AGENT_RETRY_MS) continue;
+        try {
+          await this.restartAgent(client, node.name);
+          await client.patch(kubePath('api', 'v1', 'nodes', node.name), { metadata: { annotations: { [ANNOTATION_AGENT_STARTED]: new Date().toISOString() } } });
+          this.renewFailed.delete(`${server.id} ${node.name}`);
+          this.logger.info('The k3s agent of a machine was started again, which renews its certificates', { serverId: server.id, node: node.name });
+        } catch (error) {
+          this.renewFailed.set(`${server.id} ${node.name}`, Date.now());
+          this.logger.warn('The k3s agent of a machine could not be started again to renew its certificates', { serverId: server.id, node: node.name, error: errorMessage(error) });
+        }
+      }
+    } catch (error) {
+      this.logger.debug('The machines of the cluster could not be read', { serverId: server.id, error: errorMessage(error) });
+    } finally {
+      this.renewing.delete(server.id);
+    }
+  }
+
+  private async restartAgent(client: KubeClient, node: string): Promise<void> {
+    const name = `ploy-renew-${randomBytes(4).toString('hex')}`;
+    const path = kubePath('api', 'v1', 'namespaces', SYSTEM_NAMESPACE, 'pods', name);
+    await client.apply(path, {
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { name, namespace: SYSTEM_NAMESPACE, labels: { ...managedLabels(), [LABEL_ROLE]: 'agent-renew' } },
+      spec: {
+        nodeName: node,
+        hostPID: true,
+        restartPolicy: 'Never',
+        terminationGracePeriodSeconds: 0,
+        enableServiceLinks: false,
+        automountServiceAccountToken: false,
+        tolerations: [{ operator: 'Exists' }],
+        containers: [
+          {
+            name: 'renew',
+            image: this.config.proxyImage,
+            imagePullPolicy: 'IfNotPresent',
+            command: ['nsenter', '-t', '1', '-m', '-u', '-i', '-n', '--', 'sh', '-c', RESTART_AGENT],
+            securityContext: { privileged: true },
+          },
+        ],
+      },
+    });
+    try {
+      const deadline = Date.now() + (this.waits.agentMs ?? AGENT_RESTART_MS);
+      for (;;) {
+        const phase = (await client.get<{ status?: { phase?: string } }>(path).catch(() => null))?.status?.phase;
+        if (phase === 'Succeeded') return;
+        if (phase === 'Failed') throw new Error('the restart ended with an error');
+        if (Date.now() >= deadline) throw new Error('the restart did not end in time');
+        await sleep(this.waits.pollMs);
+      }
+    } finally {
+      await client.delete(path, { gracePeriodSeconds: 0 }).catch(() => undefined);
     }
   }
 

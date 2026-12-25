@@ -23,6 +23,12 @@
  *
  * Once a week a scheduled copy is proven: unpacked into a volume of its own,
  * read back and compared, without touching the application.
+ *
+ * On a Kubernetes cluster the volume is a disk, and the helper is a pod that
+ * runs `tar` (kube/disks.ts). The rest is the same, with two differences:
+ * pods cannot be frozen, so nothing is paused for a copy, and the proof
+ * compares how much came back instead of every byte, since `tar` does not
+ * list a directory in the same order twice.
  */
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
@@ -34,6 +40,10 @@ import { createGunzip, createGzip } from 'node:zlib';
 import { emit, type Context } from '../context.ts';
 import type { DockerClient } from '../docker/client.ts';
 import { CHECK_ROLE, idPart, LABEL_APP, LABEL_MANAGED, LABEL_ROLE } from '../docker/naming.ts';
+import { STOP_TIMEOUT_SEC } from '../deploy/deployer.ts';
+import { diskHelperName } from '../kube/disks.ts';
+import { diskClaim } from '../kube/names.ts';
+import { isCluster } from '../kube/pods.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
 import { randomId } from '../lib/ids.ts';
 import { S3Client } from '../lib/s3.ts';
@@ -152,27 +162,34 @@ export class VolumeBackups {
     try {
       const app = this.application(volume);
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      const docker = await this.ctx.connections.docker(app.serverId);
-      if (!(await docker.volumeExists(volume.dockerVolume))) {
-        throw new AppError('bad_request', 'The volume does not exist on the server yet: deploy the application first', { params: { reason: 'volume_missing' } });
+      const missing = new AppError('bad_request', 'The volume does not exist on the server yet: deploy the application first', { params: { reason: 'volume_missing' } });
+      const signal = AbortSignal.timeout(OPERATION_TIMEOUT_MS);
+      let rawBytes = 0;
+      const save = (tar: Readable): Promise<void> => {
+        const counter = new Transform({
+          transform(chunk: Buffer, _encoding, callback) {
+            rawBytes += chunk.length;
+            callback(null, chunk);
+          },
+        });
+        return pipeline(tar, counter, createGzip({ level: 6 }), createWriteStream(path, { mode: 0o600 }), { signal });
+      };
+      if (isCluster(stores, app.serverId)) {
+        const { disks } = this.ctx.kube;
+        if (!(await disks.exists(app, diskClaim(volume)))) throw missing;
+        await disks.withHelper(app, { claim: diskClaim(volume), mode: 'ro', name: diskHelperName('volume', volume.id) }, (helper) => helper.archive(save, signal));
+      } else {
+        const docker = await this.ctx.connections.docker(app.serverId);
+        if (!(await docker.volumeExists(volume.dockerVolume))) throw missing;
+        await this.withHelper(docker, app, volume, 'ro', async (helper) => {
+          const paused = options.pause ?? volume.backupPause ? await this.pause(docker, app, record) : [];
+          try {
+            await save(await docker.getArchive(helper, MOUNT, signal));
+          } finally {
+            await this.resume(docker, paused, record);
+          }
+        });
       }
-      const rawBytes = await this.withHelper(docker, app, volume, 'ro', async (helper) => {
-        const paused = options.pause ?? volume.backupPause ? await this.pause(docker, app, record) : [];
-        try {
-          let raw = 0;
-          const counter = new Transform({
-            transform(chunk: Buffer, _encoding, callback) {
-              raw += chunk.length;
-              callback(null, chunk);
-            },
-          });
-          const signal = AbortSignal.timeout(OPERATION_TIMEOUT_MS);
-          await pipeline(await docker.getArchive(helper, MOUNT, signal), counter, createGzip({ level: 6 }), createWriteStream(path, { mode: 0o600 }), { signal });
-          return raw;
-        } finally {
-          await this.resume(docker, paused, record);
-        }
-      });
       const { size } = await stat(path);
       stores.volumeBackups.finish(record.id, { status: 'succeeded', filePath: fileName, sizeBytes: size, rawBytes });
       await this.upload(app, volume, record.id, path, size, fileName);
@@ -284,23 +301,38 @@ export class VolumeBackups {
     const backup = stores.volumeBackups.get(backupId);
     const app = stores.applications.get(volume.applicationId);
     if (backup === undefined || backup.rawBytes === null || app === undefined || !stores.volumeBackups.isCheckDue(volume.id)) return;
+    const cluster = isCluster(stores, app.serverId);
     const host = stores.metrics.latestHost(app.serverId);
-    if (host === undefined || host.diskTotal - host.diskUsed < backup.rawBytes + CHECK_SPARE_BYTES) {
+    // A cluster is asked for the room itself: the helper pod names it, and goes to a node that has it.
+    if (!cluster && (host === undefined || host.diskTotal - host.diskUsed < backup.rawBytes + CHECK_SPARE_BYTES)) {
       logger.info('A volume backup was not tried out: the server has too little free disk for it', { volumeId: volume.id });
       return;
     }
     try {
-      const docker = await this.ctx.connections.docker(app.serverId);
       const saved = await this.open(backup);
       if (saved === null) return; // deleted meanwhile
-      const expected = await digest(saved.stream, createGunzip());
-      const source = (await this.open(backup))!;
-      let back = '';
-      await withVolumeHelper(this.ctx, docker, { source: null, mode: 'rw', name: `ploy-check-${idPart(volume.id, 10)}`, labels: { [LABEL_ROLE]: CHECK_ROLE } }, async (helper) => {
-        await docker.putArchive(helper, '/', source.stream, { timeoutMs: OPERATION_TIMEOUT_MS });
-        back = await digest(await docker.getArchive(helper, MOUNT, AbortSignal.timeout(OPERATION_TIMEOUT_MS)));
-      });
-      if (back !== expected) throw new Error('the files that came back are not the ones that were saved');
+      if (cluster) {
+        const raw = backup.rawBytes;
+        let back = 0;
+        await this.ctx.kube.disks.withHelper(app, { claim: null, mode: 'rw', name: diskHelperName('check', volume.id), scratchBytes: raw + 64 * 1024 ** 2 }, async (helper) => {
+          await helper.unpack(saved.stream.pipe(createGunzip()), raw);
+          await helper.archive(async (tar) => {
+            for await (const chunk of tar) back += (chunk as Buffer).length;
+          }, AbortSignal.timeout(OPERATION_TIMEOUT_MS));
+        });
+        // The same files with the same sizes make an archive of the same length, in whatever order they are read.
+        if (back !== raw) throw new Error(`${back} bytes of files came back where ${raw} were saved`);
+      } else {
+        const docker = await this.ctx.connections.docker(app.serverId);
+        const expected = await digest(saved.stream, createGunzip());
+        const source = (await this.open(backup))!;
+        let back = '';
+        await withVolumeHelper(this.ctx, docker, { source: null, mode: 'rw', name: `ploy-check-${idPart(volume.id, 10)}`, labels: { [LABEL_ROLE]: CHECK_ROLE } }, async (helper) => {
+          await docker.putArchive(helper, '/', source.stream, { timeoutMs: OPERATION_TIMEOUT_MS });
+          back = await digest(await docker.getArchive(helper, MOUNT, AbortSignal.timeout(OPERATION_TIMEOUT_MS)));
+        });
+        if (back !== expected) throw new Error('the files that came back are not the ones that were saved');
+      }
       stores.volumeBackups.setChecked(backupId);
       stores.volumeBackups.setCheckDue(volume.id, Date.now() + 7 * DAY_MS);
       logger.info('A volume backup was restored as a check', { volumeId: volume.id, backupId });
@@ -335,17 +367,18 @@ export class VolumeBackups {
     const wasRunning = app.activeDeploymentId !== null && app.status !== 'stopped';
     try {
       if (wasRunning) await deployer.stop(app);
-      const docker = await this.ctx.connections.docker(app.serverId);
+      // A cluster only begins to stop pods when it is told to: the disk is touched once none of them is left.
+      if (isCluster(stores, app.serverId)) await this.ctx.kube.disks.idle(app, (STOP_TIMEOUT_SEC + 60) * 1000);
       // A copy of what is there now: the way back if this restore was a mistake. No pause needed, nothing runs.
       const safety = await this.run(volume, stores.volumeBackups.create(volume, 'before_restore'), { pause: false });
       if (safety.status !== 'succeeded') {
         throw new AppError('bad_request', `The volume could not be copied before the restore, so nothing was changed: ${safety.errorMessage ?? 'unknown error'}`, { params: { reason: 'safety_copy_failed' } });
       }
       try {
-        await this.replace(docker, app, volume, backup);
+        await this.replace(app, volume, backup);
       } catch (error) {
         // Put back what was there, so a failed restore leaves the volume as it found it.
-        await this.replace(docker, app, volume, safety).catch((undo: unknown) =>
+        await this.replace(app, volume, safety).catch((undo: unknown) =>
           this.ctx.logger.error('Could not put a volume back after a failed restore', { volumeId: volume.id, error: errorMessage(undo) }),
         );
         throw new AppError('bad_request', `Restore failed, the previous files were put back: ${errorMessage(error)}`, { params: { reason: 'restore_failed' } });
@@ -361,10 +394,20 @@ export class VolumeBackups {
     }
   }
 
-  /** Empty the volume and unpack `backup` into it, keeping the owners recorded in the archive. */
-  async replace(docker: DockerClient, app: ApplicationRecord, volume: VolumeRecord, backup: VolumeBackupRecord): Promise<void> {
+  /** Empty the volume and unpack `backup` into it, keeping the owners recorded in the archive. `on` is the Docker of another server than the application's, for a volume that is moving there. */
+  async replace(app: ApplicationRecord, volume: VolumeRecord, backup: VolumeBackupRecord, on?: DockerClient): Promise<void> {
     const source = await this.open(backup);
     if (source === null) throw new AppError('bad_request', 'The backup file is no longer on the server or in S3', { params: { reason: 'backup_missing' } });
+    if (on === undefined && isCluster(this.ctx.stores, app.serverId)) {
+      const raw = backup.rawBytes;
+      if (raw === null) throw new AppError('bad_request', 'This backup does not say how large its files are, so it cannot be unpacked on a cluster', { params: { reason: 'backup_unusable' } });
+      await this.ctx.kube.disks.withHelper(app, { claim: diskClaim(volume), mode: 'rw', name: diskHelperName('volume', volume.id) }, async (helper) => {
+        await helper.empty();
+        await helper.unpack(source.stream.pipe(createGunzip()), raw);
+      });
+      return;
+    }
+    const docker = on ?? (await this.ctx.connections.docker(app.serverId));
     await this.withHelper(docker, app, volume, 'rw', async (helper) => {
       let emptied = await docker.exec(helper, ['find', MOUNT, '-mindepth', '1', '-delete'], { timeoutMs: OPERATION_TIMEOUT_MS });
       if (emptied.exitCode !== 0) emptied = await docker.exec(helper, ['sh', '-c', `rm -rf ${MOUNT}/..?* ${MOUNT}/.[!.]* ${MOUNT}/*`], { timeoutMs: OPERATION_TIMEOUT_MS });

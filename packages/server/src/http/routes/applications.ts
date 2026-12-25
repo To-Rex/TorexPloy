@@ -32,15 +32,16 @@ import {
 import { previewBuildPlan } from '../../build/plan.ts';
 import { requireBuilder } from '../../build/tools.ts';
 import { emit, type Context } from '../../context.ts';
-import { resolveAppEnv } from '../../deploy/env.ts';
+import { publicHost, resolveAppEnv } from '../../deploy/env.ts';
 import { pruneUploads, receiveUpload, uploadName } from '../../deploy/uploads.ts';
 import { generateDomain } from '../../domains/generate.ts';
 import { logPath, readLog, removeLog } from '../../deploy/logs.ts';
 import { appVolume } from '../../docker/naming.ts';
+import { DISK_GB, diskClaim } from '../../kube/names.ts';
 import { isCluster, refusal } from '../../kube/pods.ts';
 import { generateToken } from '../../lib/crypto.ts';
 import { CronError, nextRunFor } from '../../lib/cron.ts';
-import { AppError, badRequest, isAppError, notFound } from '../../lib/errors.ts';
+import { AppError, isAppError, notFound } from '../../lib/errors.ts';
 import { generateKeyPair } from '../../servers/ssh.ts';
 import type { ApplicationPatch, ApplicationRecord } from '../../store/index.ts';
 import { audit, body, logWindow, query, requestOrigin, requireTeam, type Ctx, type Env } from '../core.ts';
@@ -515,13 +516,13 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
 
   app.post('/api/applications/:id/volumes', async (c) => {
     const application = loadApp(ctx, c, 'developer');
-    if (isCluster(stores, application.serverId)) throw badRequest('An application on a Kubernetes cluster has no volumes: what it writes does not outlive its pods', { reason: 'kubernetes' });
     const input = await body(c, createVolumeSchema);
     const existing = stores.volumes.listForApplication(application.id);
     if (existing.some((volume) => volume.name === input.name || volume.mountPath === input.mountPath)) {
       throw new AppError('conflict', 'A volume with this name or mount path already exists');
     }
-    const volume = stores.volumes.create(application.id, input.name, input.mountPath, appVolume(application, input.name));
+    // On a cluster the volume is a disk of a size; a Docker volume has none.
+    const volume = stores.volumes.create(application.id, input.name, input.mountPath, appVolume(application, input.name), isCluster(stores, application.serverId) ? (input.sizeGb ?? DISK_GB) : null);
     stores.applications.markConfigChanged(application.id);
     audit(ctx, c, 'volume.created', { type: 'volume', id: volume.id, name: volume.name }, { mountPath: volume.mountPath });
     changed(application);
@@ -541,9 +542,12 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
     // Its backups on the server go with it, unless the data stays: then they are still worth having.
     if (c.req.query('removeData') === 'true') await ctx.volumeBackups.forgetVolume(volume.id);
     if (c.req.query('removeData') === 'true') {
-      // Removal succeeds only once no container uses the volume (after the next deployment).
-      const docker = await ctx.connections.docker(application.serverId).catch(() => null);
-      await docker?.removeVolume(volume.dockerVolume).catch(() => undefined);
+      // Removal succeeds only once no container uses the volume (after the next deployment); a cluster waits for that by itself.
+      if (isCluster(stores, application.serverId)) await ctx.kube.workloads.removeDisk(application, diskClaim(volume)).catch(() => undefined);
+      else {
+        const docker = await ctx.connections.docker(application.serverId).catch(() => null);
+        await docker?.removeVolume(volume.dockerVolume).catch(() => undefined);
+      }
     }
     audit(ctx, c, 'volume.deleted', { type: 'volume', id: volume.id, name: volume.name });
     changed(application);
@@ -565,7 +569,9 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
       throw new AppError('validation_failed', 'Only services in the same project can be linked', { issues: [{ path: 'serviceId', code: 'custom', message: 'Same project only' }] });
     }
     if (service.serverId !== application.serverId) {
-      throw new AppError('validation_failed', 'The service runs on a different server', { issues: [{ path: 'serviceId', code: 'custom', message: 'Different server' }] });
+      // No service runs on a cluster: an application there goes to the public port of the service's server.
+      if (!isCluster(stores, application.serverId)) throw new AppError('validation_failed', 'The service runs on a different server', { issues: [{ path: 'serviceId', code: 'custom', message: 'Different server' }] });
+      if (service.publicPort === null || publicHost(stores, service.serverId) === null) throw refusal('serviceId', 'A cluster reaches a service on a Docker server over its public port, and this one has none', 'service_private');
     }
     if (stores.links.find(application.id, service.id) !== undefined) throw new AppError('conflict', 'Already linked');
     const link = stores.links.create(application.id, service.id, input.prefix);
@@ -602,7 +608,6 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
 
   app.post('/api/applications/:id/cron', async (c) => {
     const application = loadApp(ctx, c, 'developer');
-    if (isCluster(stores, application.serverId)) throw badRequest('Scheduled jobs run on Docker servers only', { reason: 'kubernetes' });
     const input = await body(c, createCronJobSchema);
     const nextRunAt = cronSchedule(ctx, input.schedule);
     const job = stores.cron.create({
@@ -647,8 +652,7 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
   });
 
   app.post('/api/applications/:id/cron/:cronId/run', (c) => {
-    const { application, job } = loadCron(c, 'developer');
-    if (isCluster(stores, application.serverId)) throw badRequest('Scheduled jobs run on Docker servers only', { reason: 'kubernetes' });
+    const { job } = loadCron(c, 'developer');
     const run = ctx.cron.start(job, 'manual');
     audit(ctx, c, 'cron.run', { type: 'cron', id: job.id, name: job.name });
     return c.json(cronRunDto(run), 202);
@@ -734,6 +738,9 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
         let names = containers;
         while (!signal.aborted) {
           for (const [name, pod] of pods) if (!pod.open && !names.includes(name)) pods.delete(name);
+          // As with containers: an application that is stopped (or gone) and whose last pod has said everything has no more log.
+          const status = stores.applications.get(application.id)?.status;
+          if (names.length === 0 && pods.size === 0 && (status === undefined || status === 'stopped' || status === 'idle')) break;
           names.forEach((name, replica) => {
             const pod = pods.get(name) ?? { replica, open: false, last: undefined };
             pod.replica = replica;
