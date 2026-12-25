@@ -33,7 +33,7 @@ jobs:
       # The steps that lose a machine wait this long before anything moves.
       PLOY_FAILOVER_MINUTES: 2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -63,7 +63,7 @@ jobs:
         # The second one is an arm64 machine: the same clusters, builds and images on that architecture.
         os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 26
