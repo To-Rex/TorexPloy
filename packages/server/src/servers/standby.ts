@@ -76,7 +76,8 @@ interface Replaced {
   publicKey: string;
 }
 
-function installationId(dataDir: string): string {
+/** Which installation this is: a file beside the database, because the database travels with backups and the standby copy. */
+export function installationId(dataDir: string): string {
   const path = join(dataDir, 'installation');
   if (!existsSync(path)) writeFileSync(path, randomId(20), { mode: 0o600 });
   return readFileSync(path, 'utf8').trim();
@@ -147,6 +148,11 @@ export async function standBy(config: AppConfig, options: WaitOptions = {}): Pro
     await page.close();
     return;
   }
+}
+
+/** The installations this panel has taken over from: what they owned is this panel's now. */
+export function replacedInstallations(settings: { getRaw(key: string): string | null }): string[] {
+  return json<Replaced[]>(settings.getRaw(REPLACED_KEY), []).map((entry) => entry.installation);
 }
 
 export class PanelStandby {

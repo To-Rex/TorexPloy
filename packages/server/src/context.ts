@@ -27,6 +27,10 @@ import type { PanelBackup } from './jobs/panel-backup.ts';
 import type { MetricsCollector } from './metrics/collector.ts';
 import type { Notifier } from './notifications/notifier.ts';
 import type { PreviewManager } from './previews/manager.ts';
+import type { KubeClusters } from './kube/cluster.ts';
+import type { KubePods } from './kube/pods.ts';
+import type { KubeProxy } from './kube/proxy.ts';
+import type { KubeWorkloads } from './kube/workloads.ts';
 import type { ProxyManager } from './proxy/manager.ts';
 import type { EventBus } from './realtime/bus.ts';
 import type { Failover } from './servers/failover.ts';
@@ -49,6 +53,8 @@ export interface Context {
   bus: EventBus;
   connections: ConnectionManager;
   proxy: ProxyManager;
+  /** Kubernetes clusters as a place to run applications: what the Docker client is for the other servers. */
+  kube: { workloads: KubeWorkloads; pods: KubePods; proxy: KubeProxy; clusters: KubeClusters };
   servers: ServerManager;
   failover: Failover;
   panelStandby: PanelStandby;

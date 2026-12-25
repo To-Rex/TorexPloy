@@ -386,3 +386,121 @@ export class DockerTunnel {
     if (existsSync(this.socketPath)) unlinkSync(this.socketPath);
   }
 }
+
+/** The pool of a cluster's client holds 32, and terminals and commands in pods go beside it; a panel that wants more at once has leaked them. */
+const KUBE_TUNNEL_LIMIT = 64;
+/** Where k3s serves its API on the machine itself; its certificate names this address. */
+const KUBE_API = '127.0.0.1:6443';
+const FORWARDING_DISABLED = 'ssh_forwarding_disabled';
+
+/** sshd's own words for a forward it does not allow; "connect failed" is the other refusal: nothing listens there. */
+function forwardingDisabled(stderr: string): boolean {
+  return /administratively prohibited/i.test(stderr) || (/open failed/i.test(stderr) && !/connect failed/i.test(stderr));
+}
+
+/**
+ * Local TCP port that forwards each connection to the Kubernetes API of a k3s
+ * machine via `ssh … -W 127.0.0.1:6443`, so no port has to be opened there.
+ */
+// shortcut: a loopback TCP port, reachable by every process in the panel's network namespace; move to a unix socket when ws can do TLS over one
+export class KubeTunnel {
+  private readonly session: SshSession;
+  private server: Server | null = null;
+  private readonly connections = new Set<Socket>();
+  private lastError: string | null = null;
+  private failure: ProcessResult | null = null;
+
+  constructor(session: SshSession) {
+    this.session = session;
+  }
+
+  /** The local port; 0 until `start`. */
+  get port(): number {
+    const address = this.server?.address();
+    return typeof address === 'object' && address !== null ? address.port : 0;
+  }
+
+  get error(): string | null {
+    return this.lastError;
+  }
+
+  async start(): Promise<void> {
+    if (this.server !== null) return;
+    const server = createServer((socket) => this.forward(socket));
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    this.server = server;
+  }
+
+  private forward(socket: Socket): void {
+    if (this.connections.size >= KUBE_TUNNEL_LIMIT) {
+      socket.destroy();
+      return;
+    }
+    this.connections.add(socket);
+    // Options after the destination, as `closeMaster` has them.
+    const child = spawn('ssh', [...this.session.args(), '-W', KUBE_API], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...this.session.env() } });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      if (stderr.length < 4_000) stderr += chunk;
+    });
+    // Whether the panel's side still wants the connection: an ssh that ends before that has failed, one stopped with it has not.
+    let wanted = true;
+    socket.pipe(child.stdin);
+    // Ended by `close` below, not with ssh's output: the other side would hang up first, and the failure would pass for its own doing.
+    child.stdout.pipe(socket, { end: false });
+    // Not the socket: an ssh that has ended says why on its way out, and `close` below ends the connection.
+    child.stdin.on('error', () => child.kill('SIGTERM'));
+    child.on('error', (error) => {
+      this.lastError = error.message;
+      socket.destroy();
+    });
+    // `close`, not `exit`: by then all of stderr has been read.
+    child.on('close', (code) => {
+      if (wanted && code !== 0 && stderr.trim().length > 0) {
+        this.failure = { code, signal: null, stdout: '', stderr, timedOut: false, aborted: false, durationMs: 0 };
+        this.lastError = describeSshFailure(this.failure);
+        this.session.log.warn('Kubernetes tunnel connection failed', { serverId: this.session.target.serverId, error: this.lastError });
+      }
+      socket.end();
+    });
+    socket.on('error', () => child.kill('SIGTERM'));
+    socket.on('close', () => {
+      wanted = false;
+      this.connections.delete(socket);
+      if (child.exitCode === null) child.kill('SIGTERM');
+    });
+  }
+
+  /** Why the last connection failed, as a reason code; null when none did. */
+  async reason(): Promise<string | null> {
+    const failure = this.failure;
+    if (failure === null) return null;
+    let refused = forwardingDisabled(failure.stderr);
+    if (!refused && /forwarding (request )?failed/i.test(failure.stderr)) {
+      // Through the master ssh only says that the forward was refused, by sshd or because nothing listens there. A
+      // connection of its own says which; the first value of an option wins, so these two go in front.
+      const probe = await runProcess('ssh', ['-o', 'ControlPath=none', '-o', 'LogLevel=INFO', ...this.session.args(), '-W', KUBE_API], { timeoutMs: 30_000, env: this.session.env(), stdin: '' });
+      refused = forwardingDisabled(probe.stderr);
+      // Neither: nothing answers on the machine, which is the cluster's trouble and not the connection's.
+      if (!refused) return null;
+    }
+    if (!refused) return sshFailureReason(failure);
+    this.lastError = 'The SSH server does not allow forwarding to the Kubernetes API (AllowTcpForwarding)';
+    return FORWARDING_DISABLED;
+  }
+
+  async stop(): Promise<void> {
+    for (const socket of this.connections) socket.destroy();
+    this.connections.clear();
+    const server = this.server;
+    this.server = null;
+    if (server !== null) await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}

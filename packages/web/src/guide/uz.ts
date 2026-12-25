@@ -527,6 +527,47 @@ export const guide: GuideContent = {
           ],
         },
         {
+          id: "kubernetes",
+          icon: "layers",
+          title: "Kubernetes",
+          summary: "Ilovalarni bir nechta mashinaga yoyish va yuklamaga qarab koʻpaytirish uchun klaster ulang. Koʻpchilikka Docker server yetadi.",
+          to: "/servers",
+          blocks: [
+            { type: "p", text: "Kubernetes klasteri serverlar roʻyxatidagi yana bir server: ilova yaratishda uni oddiy server kabi tanlaysiz. Uni ilova bir nechta mashinada ishlashi, bitta mashina oʻchganda ham toʻxtamasligi yoki yuklama oshganda oʻzi koʻpayishi kerak boʻlganda tanlang. Bitta-ikkita server yetadigan boʻlsa, Docker server soddaroq va tavsiya etiladi." },
+            {
+              type: "steps",
+              items: [
+                { title: "Tayyor klasterni ulash", text: "[Serverlar](/servers) → Server qoʻshish → Kubernetes → Tayyor klaster. Klasterning kubeconfig faylini toʻliq holda qoʻying: uni `kubectl config view --minify --flatten --raw` buyrugʻi chiqaradi. Bulutdagi klasterlar (GKE, EKS, AKS) uchun oynadagi “Boshqariladigan bulut” boʻlimidagi skriptdan foydalaning: u panel uchun alohida kirish yaratadi." },
+                { title: "Yoki k3s oʻrnatish", text: "Server qoʻshish → Kubernetes → k3s oʻrnatish. Panel boʻsh mashinaga SSH orqali kirib, k3s oʻrnatadi. Mashinada kamida 2 GB xotira boʻlsin, 80 va 443 portlar boʻsh boʻlsin. Panel turgan mashina ham, Docker server ham yaramaydi." },
+                { title: "Registrni tanlash", text: "Koddan yigʻiladigan ilovalar uchun klaster sahifasidagi “Image’lar qayerga yuboriladi” kartasida registr va repozitoriyani tanlang. Registrni avval [Sozlamalar → Registrlar](/settings/registries) sahifasida ulang. Uning logini yozish (push) huquqiga ega boʻlishi kerak." },
+                { title: "Mashina qoʻshish", text: "k3s klasterida “Mashina qoʻshish” yangi mashinaga bir marta kirib, uni klasterga ulaydi. Mashinalar orasida UDP 51820 hamda TCP 6443 va 10250 portlar ochiq boʻlishi kerak. Tayyor klasterga mashinalarni uning oʻz vositalari bilan qoʻshasiz." },
+              ],
+            },
+            {
+              type: "table",
+              head: ["Klasterda ishlaydi", "Docker serverlarda qoladi"],
+              rows: [
+                ["Veb-ilovalar va fon ishchilari: git, image yoki arxivdan", "Bazalar va fayl ombori"],
+                ["Joylashtirish, orqaga qaytarish, qayta ishga tushirish", "Compose steklari va shablonlar"],
+                ["Oʻzgaruvchilar, domenlar va HTTPS", "Disklar va ularning zaxira nusxalari"],
+                ["Loglar, terminal, monitoring", "Cron vazifalar"],
+                ["Replikalar va yuklamaga qarab avtomatik kengayish", "Zaxira server va loyihani import qilish"],
+              ],
+            },
+            { type: "tip", tone: "work", title: "Image klasterga faqat registr orqali yetadi", text: "Klasterning oʻzida yigʻilmaydi: ilova Docker serverda (odatda panel serverida) yigʻiladi, registrga yuboriladi va klaster uni oʻsha yerdan tortadi. Registr tanlanmagan boʻlsa, faqat tayyor image’li ilovalar ishlaydi. Qisqa muddatli tokenlar (masalan, AWS ECR’niki) qoʻllab-quvvatlanmaydi, yuborilgan teglar esa registrdan oʻchirilmaydi." },
+            {
+              type: "list",
+              items: [
+                "Klasterdagi ilovani bazaga bir bosishda ulab boʻlmaydi: bazaning tashqi kirishini yoqing va manzilini oʻzgaruvchi sifatida kiriting. Bunday ulanish shifrlanmagan boʻladi.",
+                "Ilovaga disk ulanmaydi: ilova yozgan fayllar pod almashganda yoʻqoladi.",
+                "Bitta klaster bitta panelga tegishli: uni ikkinchi panelga ulab boʻlmaydi.",
+                "Avtomatik kengayish protsessor sarfiga qaraydi, chegarasi 70 foiz qilib belgilangan. Buning uchun klasterda metrics API (`metrics-server`) boʻlishi kerak.",
+                "Klasterdagi 80 va 443 portlarni boshqa ingress egallagan boʻlsa, domenlar ochilmaydi. HTTP/3 klasterda ishlamaydi.",
+              ],
+            },
+          ],
+        },
+        {
           id: "settings",
           icon: "settings",
           title: "Platforma sozlamalari",

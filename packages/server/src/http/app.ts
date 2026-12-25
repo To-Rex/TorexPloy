@@ -11,7 +11,7 @@ import type { ApiErrorBody } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { randomId } from '../lib/ids.ts';
 import { DockerUnavailableError } from '../docker/client.ts';
-import { AppError, isAppError } from '../lib/errors.ts';
+import { AppError, httpStatus, isAppError } from '../lib/errors.ts';
 import { authMiddleware, csrfMiddleware, tokenReachMiddleware, isHttps, requestOrigin, type Env } from './core.ts';
 import { registerAccountRoutes } from './routes/account.ts';
 import { AI_UPLOAD, registerAiRoutes } from './routes/ai.ts';
@@ -196,7 +196,8 @@ export function createHttpApp(ctx: Context): Hono<Env> {
     // A server whose Docker daemon is down is an expected state, not a bug: report it as such.
     const error = caught instanceof DockerUnavailableError ? new AppError('docker_unavailable', caught.message) : caught;
     if (isAppError(error)) {
-      if (error.status >= 500) ctx.logger.error(error.message, { requestId, code: error.code, cause: error.cause });
+      const status = httpStatus(error);
+      if (status >= 500) ctx.logger.error(error.message, { requestId, code: error.code, cause: error.cause });
       const payload: ApiErrorBody = {
         error: {
           code: error.code,
@@ -206,7 +207,7 @@ export function createHttpApp(ctx: Context): Hono<Env> {
           requestId,
         },
       };
-      return c.json(payload, error.status as 400);
+      return c.json(payload, status as 400);
     }
     ctx.logger.error('Unhandled error', { requestId, method: c.req.method, path: c.req.path, error });
     const payload: ApiErrorBody = { error: { code: 'internal_error', message: 'Something went wrong. The error was logged.', requestId } };

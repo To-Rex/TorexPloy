@@ -7,23 +7,60 @@
  * Most of an image is the same as last time: its base, its dependencies. What a server received is remembered, and
  * the parts of images it still has are left out of the next one. If Docker turns out to miss one of them after all,
  * the whole image is sent.
+ *
+ * A cluster has no Docker to load an image into: it pulls what it runs. Its build server (the panel's own machine
+ * when none is chosen) pushes the finished image to the registry the cluster is pointed at.
  */
 import { pipeline } from 'node:stream/promises';
 import type { Context } from '../context.ts';
 import type { DockerClient } from '../docker/client.ts';
+import { registryAuthHeader } from '../docker/registry.ts';
+import { goArch } from '../kube/names.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
 import { dropFromTar } from '../lib/tar.ts';
-import type { ApplicationRecord } from '../store/index.ts';
+import type { ApplicationRecord, RegistryRecord, ServerRecord } from '../store/index.ts';
 import type { LogWriter } from './logs.ts';
 import { humanBytes } from './uploads.ts';
 
 /** Parts smaller than this always travel: descriptions of the image, which must, and layers not worth the trouble. */
 const PART_BYTES = 256 * 1024;
 
+/** The server whose Docker pulls and builds for a cluster: its build server, else the panel's own machine. */
+export function clusterBuilder(ctx: Context, cluster: ServerRecord, app: ApplicationRecord): ServerRecord {
+  const { servers } = ctx.stores;
+  const chosen = cluster.buildServerId === null ? undefined : servers.get(cluster.buildServerId);
+  const builder = chosen === undefined || (chosen.teamId !== null && chosen.teamId !== app.teamId) ? servers.getLocal() : chosen;
+  if (builder === undefined || builder.status !== 'ready') {
+    throw new AppError('server_unreachable', `The build server ${builder?.name ?? 'of the panel'} is not ready, and ${cluster.name} has no Docker of its own. Bring it back, or choose another one on the page of ${cluster.name}`);
+  }
+  return builder;
+}
+
+/** Where the images built for a cluster go: the registry it is pointed at, and the repository inside it. */
+function clusterRegistry(ctx: Context, cluster: ServerRecord): { registry: RegistryRecord; repository: string } {
+  const registry = cluster.registryId === null ? undefined : ctx.stores.registries.get(cluster.registryId);
+  if (registry === undefined || cluster.registryRepository === null) {
+    throw new AppError('bad_request', `${cluster.name} has no registry for built images: a cluster pulls what it runs. Connect a registry on its page, or deploy an image`, { params: { reason: 'kube_registry_missing' } });
+  }
+  return { registry, repository: `${registry.serverAddress}/${cluster.registryRepository}` };
+}
+
 /** The Docker of the server that builds for the application's own; null when it builds there itself. */
 export async function builderFor(ctx: Context, app: ApplicationRecord, log: LogWriter): Promise<DockerClient | null> {
   const { servers } = ctx.stores;
   const target = servers.get(app.serverId)!;
+  if (target.kind === 'kubernetes') {
+    const builder = clusterBuilder(ctx, target, app);
+    // Said before the build, not after it: both would end a finished image.
+    clusterRegistry(ctx, target);
+    const arch = builder.dockerInfo === null ? null : goArch(builder.dockerInfo.arch);
+    const nodes = [...new Set((target.kubeInfo?.nodes ?? []).map((node) => node.arch))];
+    if (arch !== null && !nodes.includes(arch)) {
+      throw new AppError('bad_request', `The build server ${builder.name} builds for ${arch} and the nodes of ${target.name} are ${nodes.join(', ') || 'unknown'}: an image built there would not start here`, { params: { reason: 'kube_arch_mismatch' } });
+    }
+    log.info(`Building on ${builder.name}`);
+    return ctx.connections.docker(builder.id);
+  }
   const builder = target.buildServerId === null ? undefined : servers.get(target.buildServerId);
   if (builder === undefined) return null;
   // The shared host may name a build server of one team; the code and variables of another never go there.
@@ -74,6 +111,31 @@ export async function moveImage(ctx: Context, move: { image: string; from: Docke
     log.info(`✓ Moved ${humanBytes(sent)} in ${((Date.now() - started) / 1000).toFixed(1)}s${skipped === 0 ? '' : ` (${humanBytes(skipped)} were there already)`}`);
   } finally {
     // The build cache stays there; the image itself is of no use on that server.
+    await from.removeImage(image).catch(() => false);
+  }
+}
+
+/** Take a built image from the build server to the registry of a cluster. Returns what the cluster pulls: the image by its digest. */
+export async function deliverImage(ctx: Context, delivery: { image: string; from: DockerClient; cluster: ServerRecord; log: LogWriter; signal: AbortSignal }): Promise<string> {
+  const { image, from, cluster, log, signal } = delivery;
+  const { registry, repository } = clusterRegistry(ctx, cluster);
+  // One repository holds every application of the cluster: `ploy/<application>:<deployment>` becomes the tag `<application>-<deployment>`.
+  const tag = image.slice(image.indexOf('/') + 1).replace(':', '-');
+  const started = Date.now();
+  log.mask([registry.password]);
+  try {
+    await from.tagImage(image, repository, tag);
+    log.info(`Pushing ${repository}:${tag} (signed in to ${registry.serverAddress} as ${registry.username})`);
+    const digest = await from.pushImage(`${repository}:${tag}`, registryAuthHeader(registry), (line) => log.write(line, 'stdout'), signal);
+    log.info(`✓ Pushed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    // A tag can be moved by whoever may push; the digest names this image for good.
+    return `${repository}@${digest}`;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new AppError('bad_request', `Could not push ${repository}:${tag}: ${errorMessage(error)}`, { params: { reason: 'push_failed' } });
+  } finally {
+    // The build cache stays there; the image itself is of no use on that server.
+    await from.removeImage(`${repository}:${tag}`).catch(() => false);
     await from.removeImage(image).catch(() => false);
   }
 }

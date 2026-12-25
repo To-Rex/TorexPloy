@@ -7,7 +7,8 @@
  * team — and the container is resolved on the server (a client never names
  * a container). The socket is then bridged to a Docker exec with a TTY over
  * the Engine API's hijacked connection, so it works the same for the local
- * host and for SSH servers.
+ * host and for SSH servers; on a cluster it is an exec in one of the
+ * application's pods.
  *
  * Wire protocol: binary frames carry keystrokes (client → server) and
  * terminal output (server → client). Text frames carry JSON control
@@ -21,8 +22,11 @@ import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { roleAtLeast } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { DockerError, DockerUnavailableError } from '../docker/client.ts';
-import { errorMessage } from '../lib/errors.ts';
+import { KubeError } from '../kube/client.ts';
+import { isCluster, type KubeTty } from '../kube/pods.ts';
+import { errorMessage, reasonOf } from '../lib/errors.ts';
 import { isPrivateAddress, SESSION_COOKIE, sessionAuth } from '../http/core.ts';
+import type { ApplicationRecord } from '../store/index.ts';
 
 const PATH = /^\/api\/(applications|services)\/([A-Za-z0-9_-]{1,64})\/terminal$/;
 const SHELLS = {
@@ -44,6 +48,8 @@ interface Target {
   userId: string;
   serverId: string;
   container: string;
+  /** The application, when it runs on a cluster: `container` is then one of its pods. */
+  pods?: ApplicationRecord;
   kind: 'application' | 'service';
   id: string;
   name: string;
@@ -171,6 +177,13 @@ export class TerminalGateway {
       if (container === undefined) throw new Rejection(404, 'No running container for this service');
       return { ...base, serverId: app.serverId, container: container.name, name: `${app.name}/${container.service}` };
     }
+    if (isCluster(stores, app.serverId)) {
+      // A cluster keeps no list of containers: a replica is a pod's place among the live ones.
+      const pods = await this.ctx.kube.pods.list(app).catch(() => []);
+      const pod = pods[clamp(params.get('replica'), 0, Math.max(0, pods.length - 1), 0)];
+      if (pod === undefined) throw new Rejection(404, 'The application has no running containers');
+      return { ...base, serverId: app.serverId, container: pod.name, pods: app, name: app.name };
+    }
     const active = app.activeDeploymentId === null ? undefined : stores.deployments.get(app.activeDeploymentId);
     const containers = active?.containers ?? [];
     const replica = clamp(params.get('replica'), 0, Math.max(0, containers.length - 1), 0);
@@ -183,8 +196,24 @@ export class TerminalGateway {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   }
 
+  /** A shell with a terminal in the target: a pod's exec, or a Docker one made to look the same. */
+  private async open(target: Target, shell: TerminalShell, cols: number, rows: number): Promise<KubeTty> {
+    if (target.pods !== undefined) return this.ctx.kube.pods.tty(target.pods, target.container, [...SHELLS[shell]], { cols, rows });
+    // Asked for again each time: the connection may have been dropped and opened anew since.
+    const docker = () => this.ctx.connections.docker(target.serverId);
+    const { execId, socket } = await (await docker()).execTty(target.container, [...SHELLS[shell]], { cols, rows, env: ['TERM=xterm-256color', 'COLORTERM=truecolor'] });
+    return {
+      socket,
+      resize: (nextCols, nextRows) =>
+        void docker()
+          .then((client) => client.resizeExec(execId, nextCols, nextRows))
+          .catch((error: unknown) => this.ctx.logger.debug('Terminal resize failed', { error: errorMessage(error) })),
+      exitCode: async () => (await docker()).execExitCode(execId),
+    };
+  }
+
   private async bridge(ws: WebSocket, target: Target, shell: TerminalShell, cols: number, rows: number): Promise<void> {
-    const { logger, stores } = this.ctx;
+    const { stores } = this.ctx;
     this.perUser.set(target.userId, (this.perUser.get(target.userId) ?? 0) + 1);
     let released = false;
     const release = (): void => {
@@ -196,12 +225,16 @@ export class TerminalGateway {
     };
     ws.once('close', release);
 
-    let exec: { execId: string; socket: Duplex };
+    let exec: KubeTty;
     try {
-      const docker = await this.ctx.connections.docker(target.serverId);
-      exec = await docker.execTty(target.container, [...SHELLS[shell]], { cols, rows, env: ['TERM=xterm-256color', 'COLORTERM=truecolor'] });
+      exec = await this.open(target, shell, cols, rows);
     } catch (error) {
-      const code = error instanceof DockerUnavailableError ? 'server_unavailable' : error instanceof DockerError && (error.isConflict || error.isNotFound) ? 'not_running' : 'failed';
+      const code =
+        error instanceof DockerUnavailableError || (error instanceof KubeError && error.code === 'server_unreachable')
+          ? 'server_unavailable'
+          : (error instanceof DockerError && (error.isConflict || error.isNotFound)) || reasonOf(error) === 'not_running'
+            ? 'not_running'
+            : 'failed';
       this.control(ws, { type: 'error', code, message: errorMessage(error) });
       ws.close(1011, code);
       return;
@@ -211,7 +244,7 @@ export class TerminalGateway {
       return;
     }
 
-    const { execId, socket } = exec;
+    const { socket } = exec;
     stores.audit.record({
       teamId: target.teamId,
       userId: target.userId,
@@ -245,13 +278,8 @@ export class TerminalGateway {
     socket.on('close', () => {
       clearInterval(timer);
       void (async () => {
-        let code: number | null = null;
-        try {
-          const docker = await this.ctx.connections.docker(target.serverId);
-          code = await docker.execExitCode(execId);
-        } catch {
-          // The container may be gone; the session still ends cleanly.
-        }
+        // The container may be gone; the session still ends cleanly.
+        const code = await exec.exitCode().catch(() => null);
         this.control(ws, { type: 'exit', code });
         if (ws.readyState === WebSocket.OPEN) ws.close(1000, 'exit');
       })();
@@ -273,10 +301,7 @@ export class TerminalGateway {
       if (message.type === 'resize' && typeof message.cols === 'number' && typeof message.rows === 'number') {
         const nextCols = clamp(String(message.cols), 20, 500, cols);
         const nextRows = clamp(String(message.rows), 5, 200, rows);
-        void this.ctx.connections
-          .docker(target.serverId)
-          .then((docker) => docker.resizeExec(execId, nextCols, nextRows))
-          .catch((error: unknown) => logger.debug('Terminal resize failed', { error: errorMessage(error) }));
+        exec.resize(nextCols, nextRows);
       }
     });
     ws.on('close', () => {

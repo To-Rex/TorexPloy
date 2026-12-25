@@ -40,6 +40,7 @@ export function NewAppDialog({ projectId, open, onClose }: { projectId: string; 
   const [nameTouched, setNameTouched] = useState(false);
   const [serverId, setServerId] = useState('');
   const [kind, setKind] = useState<'web' | 'worker'>('web');
+  const builds = servers.data?.find((server) => server.id === serverId)?.kubernetes?.builds;
   const [rootDirectory, setRootDirectory] = useState('');
   const [buildType, setBuildType] = useState<BuildType>(DEFAULT_BUILD_TYPE);
   const [port, setPort] = useState('');
@@ -310,11 +311,13 @@ export function NewAppDialog({ projectId, open, onClose }: { projectId: string; 
           <Field label={m.newApp.name} error={errors.name}>
             <Input value={name} onChange={(event) => { setName(event.target.value); setNameTouched(true); }} disabled={pendingUpload !== null} />
           </Field>
-          <Field label={m.newApp.server} error={errors.serverId}>
+          {/* A cluster cannot build from source until it has a registry and a build server that fits: said before the form is sent. */}
+          <Field label={m.newApp.server} error={errors.serverId} hint={source === 'image' || builds === undefined || builds === 'ok' ? undefined : m.reasons.kube[`kube_${builds}`]}>
             <Select value={serverId} onChange={(event) => setServerId(event.target.value)} disabled={pendingUpload !== null}>
               {(servers.data ?? []).map((server) => (
                 <option key={server.id} value={server.id}>
                   {server.name}
+                  {server.kind === 'kubernetes' && ` (${m.kube.name})`}
                   {server.status === 'ready' ? '' : ` (${m.newApp.serverNotReady})`}
                 </option>
               ))}

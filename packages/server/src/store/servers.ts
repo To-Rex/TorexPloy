@@ -1,8 +1,9 @@
 /**
- * Servers: the local host and SSH-managed machines.
+ * Servers: the local host, SSH-managed machines and Kubernetes clusters.
  */
 import type { ServerKind, ServerStatus } from '@ploy/shared';
 import type { Database } from '../db/database.ts';
+import type { KubeInfo } from '../kube/types.ts';
 import { newId, nowIso } from '../lib/ids.ts';
 import { bool, int01, json, num, numOrNull, str, strOrNull, type Row } from './util.ts';
 
@@ -46,9 +47,36 @@ export interface ServerRecord {
   standbyServerId: string | null;
   /** Whether databases and volumes go along, from their last backup. */
   standbyData: boolean;
+  /** A cluster: its kubeconfig, sealed (purpose `kube`). On a k3s row it is read from the machine at every verification. */
+  kubeconfig: string | null;
+  /** `k3s`: the panel installed the cluster on the machine `host` names; null for a cluster added by its kubeconfig. */
+  kubeInstall: 'k3s' | null;
+  /** What the cluster was last seen to be; null until it has answered once. */
+  kubeInfo: KubeInfo | null;
+  /** A cluster's public address when set by hand; it then wins over what the cluster reports. */
+  kubeAddress: string | null;
+  /** A cluster: the connected registry images built from source are pushed to, and the repository inside it. */
+  registryId: string | null;
+  registryRepository: string | null;
   lastSeenAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A machine reached over SSH: a Docker server, or the one k3s is installed on. */
+export interface NewSshServer {
+  /** Chosen by the caller when it needs the id before the row exists (an SSH session keyed by it). */
+  id?: string;
+  teamId: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  sealedPrivateKey: string;
+  publicKey: string;
+  /** Already recorded when the key was installed over a password session. */
+  hostKey?: string | null;
+  hostKeyFingerprint?: string | null;
 }
 
 /** What moves together from a dead server to the one that takes over: applications and the services they use. */
@@ -93,6 +121,12 @@ function mapServer(row: Row): ServerRecord {
     buildServerId: strOrNull(row.build_server_id),
     standbyServerId: strOrNull(row.standby_server_id),
     standbyData: bool(row.standby_data),
+    kubeconfig: strOrNull(row.kubeconfig),
+    kubeInstall: strOrNull(row.kube_install) as 'k3s' | null,
+    kubeInfo: json<KubeInfo | null>(row.kube_info, null),
+    kubeAddress: strOrNull(row.kube_address),
+    registryId: strOrNull(row.registry_id),
+    registryRepository: strOrNull(row.registry_repository),
     lastSeenAt: strOrNull(row.last_seen_at),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -127,28 +161,42 @@ export class ServerStore {
     return row === undefined ? undefined : mapServer(row);
   }
 
-  createSsh(input: {
-    /** Chosen by the caller when it needs the id before the row exists (an SSH session keyed by it). */
-    id?: string;
-    teamId: string;
-    name: string;
-    host: string;
-    port: number;
-    username: string;
-    sealedPrivateKey: string;
-    publicKey: string;
-    /** Already recorded when the key was installed over a password session. */
-    hostKey?: string | null;
-    hostKeyFingerprint?: string | null;
-  }): ServerRecord {
-    const id = input.id ?? newId('srv');
+  createSsh(input: NewSshServer): ServerRecord {
+    return this.insertSsh(input, 'ssh', null);
+  }
+
+  /** A cluster the panel installs itself: k3s on a machine reached over SSH exactly as a Docker server is. */
+  createK3s(input: NewSshServer): ServerRecord {
+    return this.insertSsh(input, 'kubernetes', 'k3s');
+  }
+
+  /** A cluster somebody else runs, reached with the kubeconfig that was pasted. */
+  createKube(input: { teamId: string; name: string; sealedKubeconfig: string }): ServerRecord {
+    const id = newId('srv');
     const now = nowIso();
     this.db.run(
-      `INSERT INTO servers (id, team_id, name, kind, host, port, username, ssh_private_key, ssh_public_key, host_key, host_key_fingerprint, status, created_at, updated_at)
-       VALUES (?, ?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      "INSERT INTO servers (id, team_id, name, kind, kubeconfig, status, created_at, updated_at) VALUES (?, ?, ?, 'kubernetes', ?, 'pending', ?, ?)",
       id,
       input.teamId,
       input.name,
+      input.sealedKubeconfig,
+      now,
+      now,
+    );
+    return this.get(id)!;
+  }
+
+  private insertSsh(input: NewSshServer, kind: 'ssh' | 'kubernetes', kubeInstall: 'k3s' | null): ServerRecord {
+    const id = input.id ?? newId('srv');
+    const now = nowIso();
+    this.db.run(
+      `INSERT INTO servers (id, team_id, name, kind, kube_install, host, port, username, ssh_private_key, ssh_public_key, host_key, host_key_fingerprint, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      id,
+      input.teamId,
+      input.name,
+      kind,
+      kubeInstall,
       input.host,
       input.port,
       input.username,
@@ -167,7 +215,7 @@ export class ServerStore {
     return row === undefined ? undefined : mapServer(row);
   }
 
-  /** A server a team may use: its own SSH servers plus the shared local host. */
+  /** A server a team may use: its own servers and clusters plus the shared local host. */
   getForTeam(teamId: string, id: string): ServerRecord | undefined {
     const row = this.db.get('SELECT * FROM servers WHERE id = ? AND (team_id = ? OR team_id IS NULL)', id, teamId);
     return row === undefined ? undefined : mapServer(row);
@@ -294,6 +342,25 @@ export class ServerStore {
 
   setPublicIp(id: string, ip: string | null): void {
     this.db.run('UPDATE servers SET public_ip = ? WHERE id = ?', ip, id);
+  }
+
+  /** A cluster's kubeconfig: a new one pasted in its place, or the one read again from the k3s machine. */
+  setKubeconfig(id: string, sealedKubeconfig: string): void {
+    this.db.run('UPDATE servers SET kubeconfig = ?, updated_at = ? WHERE id = ?', sealedKubeconfig, nowIso(), id);
+  }
+
+  setKubeInfo(id: string, info: KubeInfo): void {
+    this.db.run('UPDATE servers SET kube_info = ? WHERE id = ?', JSON.stringify(info), id);
+  }
+
+  /** A cluster's public address set by hand; null goes back to what the cluster reports. */
+  setKubeAddress(id: string, address: string | null): void {
+    this.db.run('UPDATE servers SET kube_address = ?, updated_at = ? WHERE id = ?', address, nowIso(), id);
+  }
+
+  /** Where a cluster's images built from source are pushed: a registry and the repository inside it, or neither. */
+  setRegistry(id: string, registryId: string | null, repository: string | null): void {
+    this.db.run('UPDATE servers SET registry_id = ?, registry_repository = ?, updated_at = ? WHERE id = ?', registryId, repository, nowIso(), id);
   }
 
   usage(id: string): { applications: number; services: number } {

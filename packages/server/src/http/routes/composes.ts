@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { emit, type Context } from '../../context.ts';
 import { composeServices, transformCompose } from '../../compose/transform.ts';
 import { projectNetwork } from '../../docker/naming.ts';
+import { refusal } from '../../kube/pods.ts';
 import { generateToken } from '../../lib/crypto.ts';
 import { AppError } from '../../lib/errors.ts';
 import { generateKeyPair } from '../../servers/ssh.ts';
@@ -46,6 +47,7 @@ export function registerComposeRoutes(app: Hono<Env>, ctx: Context): void {
     const input = await body(c, createComposeSchema);
     const server = stores.servers.getForTeam(auth.teamId, input.serverId);
     if (server === undefined) throw new AppError('validation_failed', 'Unknown server', { issues: [{ path: 'serverId', code: 'custom', message: 'Unknown server' }] });
+    if (server.kind === 'kubernetes') throw refusal('serverId', 'Compose stacks run on Docker servers only');
     const admin = roleAtLeast(auth.role, 'admin');
     const slug = stores.projects.uniqueResourceSlug(project.id, input.name, 'stack');
 

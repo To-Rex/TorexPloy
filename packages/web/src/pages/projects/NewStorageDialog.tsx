@@ -12,7 +12,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useCatalog, useServers } from '../../lib/queries.ts';
+import { keys, useCatalog, useDockerServers } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 
 export function NewStorageDialog({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
@@ -20,7 +20,7 @@ export function NewStorageDialog({ projectId, open, onClose }: { projectId: stri
   const f = m.fileStore;
   const navigate = useNavigate();
   const catalog = useCatalog();
-  const servers = useServers();
+  const servers = useDockerServers();
   const entry = catalog.data?.find((candidate) => candidate.type === 'files');
   const [name, setName] = useState('files');
   const [serverId, setServerId] = useState('');

@@ -1500,6 +1500,57 @@ CREATE TABLE live_copies (
 );
 `,
   },
+  {
+    version: 30,
+    name: 'kubernetes',
+    rebuildsTables: true,
+    sql: `
+-- A third kind of server: a Kubernetes cluster. SQLite cannot widen a CHECK in place, so the table is rebuilt.
+CREATE TABLE servers_v30 (
+  id                   TEXT PRIMARY KEY,
+  team_id              TEXT REFERENCES teams(id) ON DELETE CASCADE,
+  name                 TEXT NOT NULL,
+  kind                 TEXT NOT NULL CHECK (kind IN ('local','ssh','kubernetes')),
+  host                 TEXT,
+  port                 INTEGER,
+  username             TEXT,
+  ssh_private_key      TEXT,
+  ssh_public_key       TEXT,
+  host_key             TEXT,
+  host_key_fingerprint TEXT,
+  status               TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','connecting','ready','error','offline')),
+  status_message       TEXT,
+  status_reason        TEXT,
+  public_ip            TEXT,
+  docker_info          TEXT,
+  proxy_info           TEXT,
+  last_seen_at         TEXT,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL,
+  build_server_id      TEXT REFERENCES servers(id) ON DELETE SET NULL,
+  standby_server_id    TEXT REFERENCES servers(id) ON DELETE SET NULL,
+  standby_data         INTEGER NOT NULL DEFAULT 0 CHECK (standby_data IN (0,1)),
+  -- A cluster: its kubeconfig (sealed), whether the panel installed it (k3s on a machine reached over SSH), what it was
+  -- last seen to be (JSON), its public address when set by hand, and where images built from source are pushed.
+  kubeconfig           TEXT,
+  kube_install         TEXT CHECK (kube_install IS NULL OR kube_install = 'k3s'),
+  kube_info            TEXT,
+  kube_address         TEXT,
+  registry_id          TEXT REFERENCES registries(id) ON DELETE SET NULL,
+  registry_repository  TEXT,
+  CHECK ((kind = 'local') = (team_id IS NULL))
+);
+INSERT INTO servers_v30 (id, team_id, name, kind, host, port, username, ssh_private_key, ssh_public_key, host_key, host_key_fingerprint, status, status_message, status_reason, public_ip, docker_info, proxy_info, last_seen_at, created_at, updated_at, build_server_id, standby_server_id, standby_data)
+  SELECT id, team_id, name, kind, host, port, username, ssh_private_key, ssh_public_key, host_key, host_key_fingerprint, status, status_message, status_reason, public_ip, docker_info, proxy_info, last_seen_at, created_at, updated_at, build_server_id, standby_server_id, standby_data FROM servers;
+DROP TABLE servers;
+ALTER TABLE servers_v30 RENAME TO servers;
+CREATE UNIQUE INDEX idx_servers_single_local ON servers(kind) WHERE kind = 'local';
+CREATE INDEX idx_servers_team ON servers(team_id);
+
+-- On a cluster: replicas grow with the load up to this many; NULL keeps them fixed.
+ALTER TABLE applications ADD COLUMN autoscale_max INTEGER;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

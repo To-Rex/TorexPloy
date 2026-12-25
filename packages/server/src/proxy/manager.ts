@@ -10,6 +10,9 @@
  * The config is handed to Caddy through the Engine API (archive upload +
  * `caddy reload` exec), which works identically for local and SSH servers and
  * keeps Caddy's admin endpoint bound to the proxy container's own loopback.
+ *
+ * A cluster gets the same generated config; what carries it there and loads
+ * it is `KubeProxy`, and the upstream of an application is its Service.
  */
 import { createHash } from 'node:crypto';
 import { serviceAlias } from '../compose/transform.ts';
@@ -23,13 +26,16 @@ import {
   PROXY_DATA_VOLUME,
   projectNetwork,
 } from '../docker/naming.ts';
+import { upstreamHost } from '../kube/names.ts';
+import type { KubeProxy } from '../kube/proxy.ts';
+import type { KubeWorkloads } from '../kube/workloads.ts';
 import type { AppConfig } from '../lib/config.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
 import type { Logger } from '../lib/logger.ts';
 import { createTar } from '../lib/tar.ts';
 import type { ConnectionManager } from '../servers/connections.ts';
 import type { Stores } from '../store/index.ts';
-import type { ProxyInfo } from '../store/servers.ts';
+import type { ProxyInfo, ServerRecord } from '../store/servers.ts';
 import { buildCaddyConfig, type ProxyRoute } from './caddy.ts';
 
 const CONFIG_DIR = '/etc/caddy';
@@ -43,21 +49,29 @@ export class ProxyManager {
   private readonly stores: Stores;
   private readonly connections: ConnectionManager;
   private readonly logger: Logger;
+  private readonly kube: { proxy: KubeProxy; workloads: KubeWorkloads };
   private readonly lastHash = new Map<string, string>();
   private readonly running = new Map<string, Promise<void>>();
   private readonly queued = new Map<string, Promise<void>>();
 
-  constructor(config: AppConfig, stores: Stores, connections: ConnectionManager, logger: Logger) {
+  constructor(config: AppConfig, stores: Stores, connections: ConnectionManager, logger: Logger, kube: { proxy: KubeProxy; workloads: KubeWorkloads }) {
     this.config = config;
     this.stores = stores;
     this.connections = connections;
     this.logger = logger.child({ component: 'proxy' });
+    this.kube = kube;
+  }
+
+  private cluster(serverId: string): ServerRecord | undefined {
+    const server = this.stores.servers.get(serverId);
+    return server?.kind === 'kubernetes' ? server : undefined;
   }
 
   /** Routes this server should serve right now, derived from the database. */
   desiredRoutes(serverId: string): { routes: ProxyRoute[]; networks: Set<string> } {
     const routes: ProxyRoute[] = [];
     const networks = new Set<string>();
+    const cluster = this.cluster(serverId) !== undefined;
 
     for (const domain of this.stores.domains.listForServer(serverId)) {
       if (domain.serviceId !== null) {
@@ -71,7 +85,7 @@ export class ProxyManager {
       }
       const app = domain.applicationId === null ? undefined : this.stores.applications.get(domain.applicationId);
       if (app === undefined) continue;
-      networks.add(projectNetwork(app.projectId));
+      if (!cluster) networks.add(projectNetwork(app.projectId));
       const base = { host: domain.host, path: domain.path, stripPath: domain.stripPath, https: domain.https, label: app.name };
       if (domain.redirectTo !== null) {
         routes.push({ ...base, upstreams: [], redirectTo: domain.redirectTo });
@@ -86,7 +100,8 @@ export class ProxyManager {
         continue;
       }
       const port = domain.port ?? active?.port ?? app.port ?? DEFAULT_APP_PORT;
-      routes.push({ ...base, upstreams: serving ? active.containers.map((container) => `${container}:${port}`) : [] });
+      // In a cluster the Service stands in front of the pods, whichever of them are ready.
+      routes.push({ ...base, upstreams: !serving ? [] : cluster ? [`${upstreamHost(app)}:${port}`] : active.containers.map((container) => `${container}:${port}`) });
     }
 
     const local = this.stores.servers.getLocal();
@@ -99,6 +114,13 @@ export class ProxyManager {
 
   /** Create (or repair) the proxy container on a server. Idempotent. */
   async ensureProxy(serverId: string, onProgress?: (line: string) => void): Promise<ProxyInfo> {
+    const cluster = this.cluster(serverId);
+    if (cluster !== undefined) {
+      await this.kube.proxy.ensure(cluster, this.render(serverId).json);
+      const info = await this.kube.proxy.describe(cluster);
+      this.stores.servers.setProxyInfo(serverId, info);
+      return info;
+    }
     const docker = await this.connections.docker(serverId);
     await docker.ensureNetwork(PLATFORM_NETWORK, { [LABEL_MANAGED]: 'true' });
 
@@ -179,7 +201,9 @@ export class ProxyManager {
   private render(serverId: string): { json: string; hash: string; networks: Set<string> } {
     const { routes, networks } = this.desiredRoutes(serverId);
     const { acmeEmail } = this.stores.settings.platform();
-    const json = JSON.stringify(buildCaddyConfig({ acmeEmail, routes }), null, 2);
+    // In a cluster the one upstream is a Service, which leaves out pods that are not ready by itself, and the load balancer carries TCP only.
+    const flags = this.cluster(serverId) === undefined ? {} : { http3: false, passiveHealth: false };
+    const json = JSON.stringify(buildCaddyConfig({ acmeEmail, routes, ...flags }), null, 2);
     return { json, hash: createHash('sha256').update(json).digest('hex'), networks };
   }
 
@@ -189,7 +213,10 @@ export class ProxyManager {
     return { routes: this.desiredRoutes(serverId).routes, config: json, inSync: this.lastHash.get(serverId) === hash };
   }
 
-  /** Load the configuration again even when nothing changed (after the proxy was restarted or edited by hand). */
+  /**
+   * Load the configuration again even when nothing changed (after the proxy was restarted or edited by hand).
+   * In a cluster a pod reads its configuration when it starts, so there this is a sync like any other.
+   */
   async reload(serverId: string): Promise<void> {
     this.lastHash.delete(serverId);
     await this.requestSync(serverId);
@@ -222,6 +249,7 @@ export class ProxyManager {
   private async sync(serverId: string): Promise<void> {
     const server = this.stores.servers.get(serverId);
     if (server === undefined || server.status !== 'ready') return;
+    if (server.kind === 'kubernetes') return this.syncCluster(server);
     const docker = await this.connections.docker(serverId);
     const { json, hash, networks } = this.render(serverId);
 
@@ -250,6 +278,21 @@ export class ProxyManager {
     }
     this.lastHash.set(serverId, hash);
     this.logger.debug('Proxy configuration loaded', { serverId, hash: hash.slice(0, 12) });
+  }
+
+  private async syncCluster(server: ServerRecord): Promise<void> {
+    const { json, hash } = this.render(server.id);
+    if (this.lastHash.get(server.id) !== hash) {
+      // A domain with a port of its own is served on that port of the Service, which a deployment alone does not open.
+      const own = new Set(this.stores.domains.listForServer(server.id).flatMap((domain) => (domain.port === null || domain.applicationId === null ? [] : [domain.applicationId])));
+      for (const id of own) {
+        const app = this.stores.applications.get(id);
+        if (app !== undefined) await this.kube.workloads.service(app);
+      }
+    }
+    // Remembered only once Caddy has it: until then the dashboard says "not in sync" and the next pass tries again.
+    if (await this.kube.proxy.sync(server, json)) this.lastHash.set(server.id, hash);
+    else this.lastHash.delete(server.id);
   }
 
   /**

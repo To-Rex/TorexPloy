@@ -15,7 +15,8 @@ import { useI18n } from '../../i18n/index.tsx';
 import { useAppContainers, useAppMetrics } from '../../lib/queries.ts';
 import { useAppContext } from './AppLayout.tsx';
 
-export function ResourceCharts({ points, limits, range }: { points: AppMetricPoint[] | undefined; limits: { cpu: number | null; memoryMb: number | null }; range?: MetricRange }) {
+/** `network: false`: a cluster's metrics API measures processor and memory only. */
+export function ResourceCharts({ points, limits, range, network = true }: { points: AppMetricPoint[] | undefined; limits: { cpu: number | null; memoryMb: number | null }; range?: MetricRange; network?: boolean }) {
   const { m, t, formatBytes, formatNumber } = useI18n();
   if (points === undefined) {
     return (
@@ -51,6 +52,7 @@ export function ResourceCharts({ points, limits, range }: { points: AppMetricPoi
         format={(value) => formatBytes(value)}
         {...(limits.memoryMb === null ? {} : { max: memLimit })}
       />
+      {network && (
       <AreaChart
         key={`net-${drawn}`}
         title={m.metrics.network}
@@ -61,6 +63,7 @@ export function ResourceCharts({ points, limits, range }: { points: AppMetricPoi
         ]}
         format={(value) => `${formatBytes(value)}${m.units.perSecond}`}
       />
+      )}
     </div>
   );
 }
@@ -131,10 +134,14 @@ function Spark({ values, color }: { values: number[]; color: string }) {
   );
 }
 
+/** A pod that waits for a place (`created`, on a cluster) is on its way, not broken. */
+const containerTone = (container: ContainerDto, cluster: boolean): Tone =>
+  container.state === 'running' ? (container.health === 'unhealthy' ? 'work' : 'ok') : container.state === 'restarting' || (cluster && container.state === 'created') ? 'work' : 'bad';
+
 const shareTone = (share: number | null, limited: boolean): Tone => (share === null ? 'idle' : !limited ? 'info' : share >= 0.9 ? 'bad' : share >= 0.75 ? 'work' : 'ok');
 
 /** The app right now. Every number here moves to its next value; nothing jumps. */
-function LiveGauges({ points, containers, limits, live, updatedAt }: { points: AppMetricPoint[] | undefined; containers: ContainerDto[] | undefined; limits: { cpu: number | null; memoryMb: number | null }; live: boolean; updatedAt: number }) {
+function LiveGauges({ points, containers, limits, live, updatedAt, cluster }: { points: AppMetricPoint[] | undefined; containers: ContainerDto[] | undefined; limits: { cpu: number | null; memoryMb: number | null }; live: boolean; updatedAt: number; cluster: boolean }) {
   const { m, t, formatBytes, formatNumber } = useI18n();
   const g = m.monitoring;
   const last = live ? points?.at(-1) : undefined;
@@ -154,7 +161,6 @@ function LiveGauges({ points, containers, limits, live, updatedAt }: { points: A
   const running = containers?.filter((container) => container.state === 'running').length ?? 0;
   const total = containers?.length ?? 0;
   const restarts = containers?.reduce((sum, container) => sum + container.restartCount, 0) ?? 0;
-  const containerTone = (container: ContainerDto): Tone => (container.state === 'running' ? (container.health === 'unhealthy' ? 'work' : 'ok') : container.state === 'restarting' ? 'work' : 'bad');
   const dash = last === undefined;
 
   return (
@@ -196,6 +202,7 @@ function LiveGauges({ points, containers, limits, live, updatedAt }: { points: A
           </div>
           <Spark values={recent.map((point) => point.mem)} color="var(--ok)" />
         </div>
+        {!cluster && (
         <div className="gauge gauge--net">
           <span className="gauge__ring" data-state="idle">
             <span className="gauge__icon">
@@ -222,6 +229,7 @@ function LiveGauges({ points, containers, limits, live, updatedAt }: { points: A
             </div>
           </div>
         </div>
+        )}
         <div className="gauge">
           <Ring share={total === 0 ? null : running / total} tone={total === 0 ? 'idle' : running === total ? 'ok' : running === 0 ? 'bad' : 'work'}>
             <Box />
@@ -234,7 +242,7 @@ function LiveGauges({ points, containers, limits, live, updatedAt }: { points: A
           {total > 0 && (
             <span className="gauge__dots" aria-hidden="true">
               {containers!.slice(0, 12).map((container) => (
-                <i key={container.name} data-state={containerTone(container)} />
+                <i key={container.name} data-state={containerTone(container, cluster)} />
               ))}
             </span>
           )}
@@ -244,18 +252,22 @@ function LiveGauges({ points, containers, limits, live, updatedAt }: { points: A
   );
 }
 
-function ContainersCard({ containers, compose }: { containers: ContainerDto[]; compose: boolean }) {
+function ContainersCard({ containers, compose, cluster }: { containers: ContainerDto[]; compose: boolean; cluster: boolean }) {
   const { m, t } = useI18n();
-  const tone = (container: ContainerDto) => (container.state === 'running' ? (container.health === 'unhealthy' ? 'work' : 'ok') : container.state === 'restarting' ? 'work' : 'bad');
   return (
     <Card title={compose ? m.compose.services : m.appOverview.containers} description={m.monitoring.containersHint} flush>
       <div className="list">
         {containers.map((container) => (
           <div key={container.name} className="list__row">
-            <StatusMark tone={tone(container)} label={container.service ?? t(m.terminal.replicaN, { n: container.replica + 1 })} />
+            <StatusMark tone={containerTone(container, cluster)} label={container.service ?? t(m.terminal.replicaN, { n: container.replica + 1 })} />
             <code className="faint truncate grow" style={{ fontSize: 'var(--text-xs)' }}>
               {container.name}
             </code>
+            {container.node !== null && (
+              <span className="faint" style={{ fontSize: 'var(--text-sm)', whiteSpace: 'nowrap' }}>
+                {container.node}
+              </span>
+            )}
             <span className="faint" style={{ fontSize: 'var(--text-sm)', whiteSpace: 'nowrap' }}>
               {container.state === 'running' && container.startedAt !== null ? (
                 <>
@@ -285,14 +297,15 @@ export function MonitoringTab() {
   const live = deployed && app.status !== 'stopped';
   const list = deployed ? (containers.data ?? []) : [];
   const limits = { cpu: app.cpuLimit, memoryMb: app.memoryLimitMb };
+  const cluster = app.serverKind === 'kubernetes';
   return (
     <>
       {!deployed && <Callout tone="info" title={m.monitoring.neverTitle}>{m.monitoring.neverText}</Callout>}
-      <LiveGauges points={recent.data?.points} containers={deployed ? (containers.isError ? [] : containers.data) : []} limits={limits} live={live} updatedAt={recent.dataUpdatedAt} />
+      <LiveGauges points={recent.data?.points} containers={deployed ? (containers.isError ? [] : containers.data) : []} limits={limits} live={live} updatedAt={recent.dataUpdatedAt} cluster={cluster} />
       <Card title={m.monitoring.resourcesTitle} description={m.monitoring.resourcesHint} actions={<RangePicker value={range} onChange={setRange} />}>
-        <ResourceCharts points={metrics.data?.points} limits={limits} range={range} />
+        <ResourceCharts points={metrics.data?.points} limits={limits} range={range} network={!cluster} />
       </Card>
-      {list.length > 0 && <ContainersCard containers={list} compose={app.kind === 'compose'} />}
+      {list.length > 0 && <ContainersCard containers={list} compose={app.kind === 'compose'} cluster={cluster} />}
     </>
   );
 }

@@ -983,6 +983,85 @@ export const guide: GuideContent = {
           ],
         },
         {
+          id: 'kubernetes',
+          icon: 'layers',
+          title: 'Kubernetes',
+          summary: 'Qosımshalardı bir neshe mashinaǵa jayıw hám júklemege qarap kóbeytiw ushın klaster jalǵań. Kópshilikke Docker serveri jetedi.',
+          to: '/servers',
+          blocks: [
+            {
+              type: 'p',
+              text: 'Kubernetes klasteri serverler dizimindegi jáne bir server: qosımsha jaratqanda onı ápiwayı server sıyaqlı tańlaysız. Onı qosımsha bir neshe mashinada islewi, bir mashina óshkende de toqtamawı yamasa júkleme artqanda ózi kóbeyiwi kerek bolǵanda tańlań. Bir-eki server jetetuǵın bolsa, Docker serveri ápiwayıraq hám usınıs etiledi.',
+            },
+            {
+              type: 'steps',
+              items: [
+                {
+                  title: 'Tayar klasterdi jalǵaw',
+                  text: '[Serverler](/servers) → Server qosıw → Kubernetes → Tayar klaster. Klasterdiń kubeconfig faylın tolıq halda qoyıń: onı `kubectl config view --minify --flatten --raw` buyrıǵı shıǵaradı. Bulttaǵı klasterler (GKE, EKS, AKS) ushın aynadaǵı “Basqarılatuǵın bult” bólimindegi skriptten paydalanıń: ol panel ushın bólek kiriw jaratadı.',
+                },
+                {
+                  title: 'Yamasa k3s ornatıw',
+                  text: 'Server qosıw → Kubernetes → k3s ornatıw. Panel bos mashinaǵa SSH arqalı kirip, k3s ornatadı. Mashinada keminde 2 GB yad bolsın, 80 hám 443 portlar bos bolsın. Panel turǵan mashina da, Docker serveri de jaramaydı.',
+                },
+                {
+                  title: 'Registrdi tańlaw',
+                  text: 'Kodtan jıynalatuǵın qosımshalar ushın klaster betindegi “Obrazlar qay jerge jiberiledi” kartasında registr hám repozitoriydi tańlań. Registrdi aldın [Sazlawlar → Registrler](/settings/registries) betinde jalǵań. Onıń logini jazıw (push) huqıqına iye bolıwı kerek.',
+                },
+                {
+                  title: 'Mashina qosıw',
+                  text: 'k3s klasterinde “Mashina qosıw” jańa mashinaǵa bir ret kirip, onı klasterge jalǵaydı. Mashinalar arasında UDP 51820, sonday-aq TCP 6443 hám 10250 portlar ashıq bolıwı kerek. Tayar klasterge mashinalardı onıń óz quralları menen qosasız.',
+                },
+              ],
+            },
+            {
+              type: 'table',
+              head: [
+                'Klasterde isleydi',
+                'Docker serverlerinde qaladı',
+              ],
+              rows: [
+                [
+                  'Veb qosımshalar hám fon jumısshıları: git, obraz yamasa arxivten',
+                  'Bazalar hám fayl saqlaǵısh',
+                ],
+                [
+                  'Ornalastırıw, artqa qaytarıw, qayta iske túsiriw',
+                  'Compose stekleri hám úlgiler',
+                ],
+                [
+                  'Ózgeriwshiler, domenler hám HTTPS',
+                  'Tomlar hám olardıń rezerv nusqaları',
+                ],
+                [
+                  'Loglar, terminal, monitoring',
+                  'Cron tapsırmalar',
+                ],
+                [
+                  'Replikalar hám júklemege qarap avtomat keńeyiw',
+                  'Rezerv server hám joybardı import qılıw',
+                ],
+              ],
+            },
+            {
+              type: 'tip',
+              tone: 'work',
+              title: 'Obraz klasterge tek registr arqalı jetedi',
+              text: 'Klasterdiń ózinde jıynalmaydı: qosımsha Docker serverinde (ádette panel serverinde) jıynaladı, registrge jiberiledi hám klaster onı sol jerden tartadı. Registr tańlanbaǵan bolsa, tek tayar obrazlı qosımshalar isleydi. Qısqa múddetli tokenler (mısalı, AWS ECR tokenleri) qollap-quwatlanbaydı, jiberilgen tegler bolsa registrden óshirilmeydi.',
+            },
+            {
+              type: 'list',
+              items: [
+                'Klasterdegi qosımshanı bazaǵa bir basıwda jalǵap bolmaydı: bazanıń sırtqı kiriwin ashıń hám mánzilin ózgeriwshi retinde kiritiń. Bunday jalǵanıw shifrlanbaǵan boladı.',
+                'Qosımshaǵa tom jalǵanbaydı: qosımsha jazǵan fayllar pod almasqanda joǵaladı.',
+                'Bir klaster bir panelge tiyisli: onı ekinshi panelge jalǵap bolmaydı.',
+                'Avtomat keńeyiw processor sarpına qaraydı, shegi 70 procent etip belgilengen. Bunıń ushın klasterde metrics API (`metrics-server`) bolıwı kerek.',
+                'Klasterdegi 80 hám 443 portlardı basqa ingress iyelegen bolsa, domenler ashılmaydı. HTTP/3 klasterde islemeydi.',
+              ],
+            },
+          ],
+        },
+        {
           id: 'settings',
           icon: 'settings',
           title: 'Platforma sazlawları',

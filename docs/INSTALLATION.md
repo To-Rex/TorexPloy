@@ -160,3 +160,34 @@ Parol yoki kalit kiritilganda server darhol, orqa fonda tekshiriladi (sahifada �
 - host kaliti saqlanadi (keyingi ulanishlarda qatʼiy tekshiriladi);
 - Docker tekshiriladi (yoʻq boʻlsa, bir bosishda oʻrnatish mumkin);
 - serverda platforma tarmogʻi va Caddy proxy ishga tushiriladi.
+
+## Kubernetes klasteri
+
+Ilovalarni Docker server oʻrniga Kubernetes klasterida ishga tushirish mumkin. Koʻpchilik uchun Docker server yetarli va soddaroq. Klaster bir ilovani bir necha mashinaga yoyish yoki yuklamaga qarab replikalarni oʻzi koʻpaytirish kerak boʻlganda tanlanadi.
+
+**Serverlar → Server qoʻshish → Kubernetes** boʻlimida ikki yoʻl bor:
+
+- **Tayyor klaster.** `kubeconfig` faylini joylashtiring. Uni `kubectl config view --minify --flatten --raw` buyrugʻi beradi. Bulutdagi klasterlarda (EKS, GKE, AKS) `kubeconfig` alohida dastur orqali kiradi va panelda ishlamaydi: dialogdagi skriptni `kubectl` ishlaydigan joyda bajaring, u panel uchun alohida hisob ochib, tayyor `kubeconfig` chiqaradi.
+- **k3s oʻrnatish.** Boʻsh mashinaning IP manzili va SSH maʼlumotlarini kiriting, panel k3s’ni oʻzi oʻrnatadi. Mashina faqat shu ish uchun boʻlishi kerak: kamida 2 GB xotira, 80 va 443 portlar boʻsh, unda panel yoki Docker server ishlamaydi. Keyin server sahifasidagi “Mashinalar” kartasidan boshqa mashinalarni qoʻshasiz. Mashinalar bir-biriga toʻgʻridan-toʻgʻri yeta olishi kerak: UDP 51820 va TCP 6443, 10250 portlar ular orasida ochiq boʻlsin.
+
+Ulangach, panel klasterga oʻz Caddy proksisini qoʻyadi va domenlar qaysi manzilga qarashi kerakligini koʻrsatadi. Ilova yaratishda server sifatida klasterni tanlaysiz, qolgani odatdagidek.
+
+| Klasterda ishlaydi | Docker serverda qoladi |
+|---|---|
+| Git, image yoki yuklangan koddan joylashtirish, PR preview | Bazalar va fayl ombori |
+| Domen va HTTPS, oʻzgaruvchilar | Docker Compose va shablonlar |
+| Loglar, terminal, monitoring, rollback | Disklar (volume) va ularning zaxirasi |
+| Mashinalarga yoyilgan replikalar | Cron vazifalar |
+| Yuklamaga qarab replikalarni koʻpaytirish | Zaxira server va jonli nusxa |
+
+Bilib qoʻying:
+
+- **Koddan yigʻiladigan ilovaga registr kerak.** Image Docker serverda (panel turgan mashinada yoki tanlangan yigʻish serverida) yigʻiladi va registrga yuboriladi, klaster uni oʻsha yerdan oladi. Sozlamalar → Registrlar boʻlimida registrni ulang, soʻng klaster sahifasidagi “Image’lar qayerga boradi” kartasida uni va repozitoriyani tanlang. Tayyor image’dan joylashtirishga registr shart emas.
+- **Baza bilan ulanish.** Bazalar Docker serverda qoladi va klasterdagi ilovaga avtomatik ulanmaydi. Bazaning tashqi portini ochib, manzilini ilova oʻzgaruvchisiga qoʻlda yozish mumkin, lekin bunday ulanish shifrlanmagan boʻladi.
+- **Ilova yozgan fayllar saqlanmaydi.** Klasterda ilovaga disk berilmaydi: pod almashganda u yozgan fayllar yoʻqoladi. Fayllarni bazada yoki fayl omborida saqlang.
+- **Bitta klaster, bitta panel.** Klasterni faqat uni ulagan panel boshqaradi. Boshqa paneldan ulansa, panel unga tegmaydi va “Egallash” tugmasini koʻrsatadi.
+- **80 va 443 portlar.** Klasterda bu portlarni boshqa ingress (masalan, k3s’dagi Traefik) egallagan boʻlsa, panel domenlarga xizmat qila olmaydi va qaysi servis xalaqit berayotganini aytadi.
+- **Mashina oʻchib qolsa.** Bitta mashina javob bermasa, klaster qolganlarida ishlayveradi va server sahifasi qaysi biri oʻchganini koʻrsatadi. Qaytmaydigan mashinani “Mashinalar” kartasidan olib tashlang.
+- **Qoʻshilgan mashinalarning sertifikati.** k3s sertifikatlari bir yil amal qiladi va faqat k3s qayta ishga tushganda yangilanadi. Panel bosh mashinada buni oʻzi qiladi, qoʻshilgan mashinalarni esa yiliga kamida bir marta qayta ishga tushiring (reboot yoki `systemctl restart k3s-agent`).
+- **Oʻchirish.** Klasterni paneldan oʻchirganda panel yaratgan hamma narsa klasterdan olib tashlanadi. k3s’ning oʻzi mashinada qoladi, uni `/usr/local/bin/k3s-uninstall.sh` oʻchiradi.
+

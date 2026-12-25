@@ -4,6 +4,7 @@
  * dedicated, audited "reveal" endpoints.
  */
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import {
   imageRegistryHost,
@@ -17,6 +18,7 @@ import {
   type DeploymentSummaryDto,
   type DomainDto,
   type InvitationDto,
+  type KubeClusterDto,
   type LinkDto,
   type MemberDto,
   type PreviewDto,
@@ -40,6 +42,7 @@ import {
 } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { publicBaseUrl } from '../github/app.ts';
+import { goArch, kubeName } from '../kube/names.ts';
 import { nextRunFor } from '../lib/cron.ts';
 import type { S3Listing } from '../lib/s3.ts';
 import { catalogEntry, linkEnv } from '../services/catalog.ts';
@@ -145,6 +148,32 @@ export function auditDto(record: AuditRecord): AuditEntryDto {
 
 const standbyDto = (ctx: Context): ServerDto['panelStandby'] => (({ at, error }) => ({ at, error }))(ctx.panelStandby.state());
 
+/** A cluster as the dashboard sees it. The kubeconfig stays behind: only what was read with it is passed on. */
+function kubeClusterDto(ctx: Context, server: ServerRecord): KubeClusterDto {
+  const info = server.kubeInfo;
+  const nodes = info?.nodes ?? [];
+  // Images are built on the build server, or else on the panel's own machine.
+  const builder = (server.buildServerId === null ? undefined : ctx.stores.servers.get(server.buildServerId)) ?? ctx.stores.servers.getLocal();
+  const arch = builder?.dockerInfo?.arch;
+  // An architecture that is not known yet (a builder or a cluster that has not answered) is not held against the cluster.
+  const fits = arch === undefined || nodes.length === 0 || nodes.some((node) => node.arch === goArch(arch));
+  return {
+    version: info?.version ?? null,
+    install: server.kubeInstall,
+    nodes: nodes.map((node) => ({ name: node.name, ready: node.ready, controlPlane: node.controlPlane, arch: node.arch, cpus: node.cpus, memoryBytes: node.memoryBytes, address: node.address, version: node.version })),
+    address: info?.address ?? null,
+    manualAddress: server.kubeAddress,
+    issue: info?.issue ?? null,
+    issueDetail: info?.issueDetail ?? null,
+    metrics: info?.metrics ?? false,
+    storage: info?.storage ?? 'none',
+    expiresAt: info?.expiresAt ?? null,
+    registryId: server.registryId,
+    registryRepository: server.registryRepository,
+    builds: server.registryId === null ? 'registry_missing' : fits ? 'ok' : 'arch_mismatch',
+  };
+}
+
 export function serverDto(ctx: Context, server: ServerRecord): ServerDto {
   const usage = ctx.stores.servers.usage(server.id);
   return {
@@ -164,6 +193,7 @@ export function serverDto(ctx: Context, server: ServerRecord): ServerDto {
       server.dockerInfo === null
         ? null
         : { version: server.dockerInfo.version, os: server.dockerInfo.os, arch: server.dockerInfo.arch, cpus: server.dockerInfo.cpus, memoryBytes: server.dockerInfo.memoryBytes },
+    kubernetes: server.kind === 'kubernetes' ? kubeClusterDto(ctx, server) : null,
     proxy: server.proxyInfo === null ? null : { running: server.proxyInfo.running, version: server.proxyInfo.version },
     buildServerId: server.buildServerId,
     standbyServerId: server.standbyServerId,
@@ -282,6 +312,7 @@ export function teamDeploymentDtos(ctx: Context, deployments: DeploymentRecord[]
  */
 export function applicationDto(ctx: Context, app: ApplicationRecord, origin: string | null = null): ApplicationDto {
   const { stores } = ctx;
+  const server = stores.servers.get(app.serverId);
   const active = app.activeDeploymentId === null ? undefined : stores.deployments.get(app.activeDeploymentId);
   const latest = stores.deployments.latestForApplication(app.id);
   const base = publicBaseUrl(ctx) ?? origin;
@@ -290,7 +321,8 @@ export function applicationDto(ctx: Context, app: ApplicationRecord, origin: str
     id: app.id,
     projectId: app.projectId,
     serverId: app.serverId,
-    serverName: stores.servers.get(app.serverId)?.name ?? '—',
+    serverName: server?.name ?? '—',
+    serverKind: server?.kind ?? 'local',
     name: app.name,
     slug: app.slug,
     description: app.description,
@@ -310,6 +342,7 @@ export function applicationDto(ctx: Context, app: ApplicationRecord, origin: str
     systemPackages: app.systemPackages,
     port: app.port,
     replicas: app.replicas,
+    autoscaleMax: app.autoscaleMax,
     cpuLimit: app.cpuLimit,
     memoryLimitMb: app.memoryLimitMb,
     healthCheckPath: app.healthCheckPath,
@@ -317,8 +350,8 @@ export function applicationDto(ctx: Context, app: ApplicationRecord, origin: str
     strategy: app.strategy,
     autoDeploy: app.autoDeploy,
     url: stores.domains.primaryUrl(app.id),
-    // Containers join the project network under the app's slug (see the deployer).
-    internalUrl: app.kind === 'web' && active?.port != null ? `http://${app.slug}:${active.port}` : null,
+    // Containers join the project network under the app's slug (see the deployer); on a cluster the name is that of its Service.
+    internalUrl: app.kind === 'web' && active?.port != null ? `http://${server?.kind === 'kubernetes' ? kubeName(app) : app.slug}:${active.port}` : null,
     templateId: app.templateId,
     composePath: app.kind === 'compose' && app.sourceType !== 'raw' ? app.composePath : null,
     hostAccess: app.hostAccess,
@@ -357,6 +390,8 @@ export function previewDto(ctx: Context, preview: ApplicationRecord): PreviewDto
 export function domainDto(ctx: Context, domain: DomainRecord): DomainDto {
   const owner = domain.applicationId !== null ? ctx.stores.applications.get(domain.applicationId) : domain.serviceId === null ? undefined : ctx.stores.services.get(domain.serviceId);
   const server = owner === undefined ? undefined : ctx.stores.servers.get(owner.serverId);
+  // A cluster may be reached by a name (a cloud load balancer) instead of an address: the domain then points at it with a CNAME.
+  const expected = server === undefined ? null : (server.publicIp ?? server.kubeInfo?.address ?? null);
   return {
     id: domain.id,
     applicationId: domain.applicationId,
@@ -369,7 +404,7 @@ export function domainDto(ctx: Context, domain: DomainRecord): DomainDto {
     serviceName: domain.serviceName,
     redirectTo: domain.redirectTo,
     isGenerated: domain.isGenerated,
-    dns: { status: domain.dnsStatus, records: domain.dnsRecords, expected: server?.publicIp ?? null, checkedAt: domain.dnsCheckedAt },
+    dns: { status: domain.dnsStatus, records: domain.dnsRecords, expected, record: expected !== null && isIP(expected) === 0 ? 'CNAME' : 'A', checkedAt: domain.dnsCheckedAt },
     tls: { status: domain.tlsStatus, issuer: domain.tlsIssuer, expiresAt: domain.tlsExpiresAt, message: domain.tlsMessage },
     createdAt: domain.createdAt,
   };

@@ -67,6 +67,7 @@ packages/
     src/templates/  bir bosishda o'rnatiladigan ilovalar katalogi va o'rnatuvchi
     src/compose/    Docker Compose: faylni xavfsiz qayta yozish (tarmoq, alias, label) va `docker compose` dvigateli
     src/terminal/   konteynerga veb-terminal (WebSocket ↔ Docker exec TTY)
+    src/kube/       Kubernetes klasteri: API mijozi (kubeconfig, apply, log, exec), k3s oʻrnatish, ilova obyektlari, klaster ichidagi proksi, podlar
     src/notifications/ Telegram, Discord, Slack, imzolangan webhook
     src/jobs/       navbat, worker pool, scheduler, cron
     src/realtime/   event bus, SSE
@@ -679,6 +680,48 @@ Oʻnta til (`packages/shared/src/constants.ts`: `LOCALES`, `LOCALE_INFO` — oʻ
 - **Server.** Migratsiya 21: `users.locale` dagi CHECK olib tashlandi (tilni API tekshiradi, notanish qiymat standart tilga oʻqiladi — `localeOr`). Bildirishnomalar `notifications/messages.ts` (uz/ru/en) + `languages.ts` (beshta tarjima) + transliteratsiya. Skill metadatasida `title.<til>`/`summary.<til>` (2–3 harfli kod).
 - **Test.** `web/src/i18n/catalogs.test.ts`: har til uz bilan bir xil kalitlar, `{oʻrin}`, havola, kod va qalin belgilash; har tarjima oʻz alifbosida; qoʻllanmalar tuzilishi va identifikatorlari bir xil; har til uchun sana/nisbiy vaqt/son. `shared/src/transliterate.test.ts`, `server/src/notifications/languages.test.ts` (10 tilda bildirishnoma, profil tilini saqlash, migratsiya).
 
+### 5.18 Kubernetes
+
+Klaster `servers` jadvalidagi `kind = 'kubernetes'` qator (migratsiya 30): yo joylashtirilgan `kubeconfig`
+(shifrlangan), yo panel SSH orqali k3s oʻrnatgan mashina (`kube_install = 'k3s'`). Qolgan kod serverni Docker deb
+bilmaydi: `connections.docker` klasterda `not_docker` bilan rad etadi, klaster ishlari `ctx.kube` orqali boradi.
+kubectl ham, helm ham ishlatilmaydi: `kube/client.ts` API serverga toʻgʻridan-toʻgʻri gapiradi (server-side apply,
+log oqimi, WebSocket exec).
+
+- **Ulanish.** `kube/config.ts` kubeconfig’ni oʻqiydi va rad etadi: tashqi dastur (`exec`) bilan kiradigan, faylga
+  ishora qiladigan, shu mashinaning oʻziga qaragan yoki bir kun ichida tugaydigan sertifikatli. k3s qatorida API’ga
+  SSH tunnel (`KubeTunnel`, `ssh -W 127.0.0.1:6443`) orqali boriladi, 6443 port internetga ochilmaydi.
+- **Bitta klaster, bitta panel** (`kube/owner.ts`). `torexploy` namespace’ida panelning va qatorning belgisi turadi.
+  Har ulanishda va har 30 soniyada tekshiriladi: begona belgi boʻlsa, panel hech narsaga tegmaydi
+  (`kube_other_panel`, `kube_in_use`). “Egallash” belgini ochiq almashtiradi.
+- **k3s** (`kube/cluster.ts`). Oʻrnatishdan oldin mashina tekshiriladi (sudo, 1.7 GB xotira, systemd yoki openrc,
+  WireGuard moduli, firewall, 80/443 portlar, unda Docker server ishlamasligi). Traefik oʻchiriladi, mashinalar
+  orasidagi trafik WireGuard bilan shifrlanadi, versiya `PLOY_K3S_VERSION` bilan mahkamlanadi. Yangi mashina agent
+  tokeni bilan qoʻshiladi, sirlar buyruq qatoriga tushmaydi; qoʻshilgach proksi podidan uning pod tarmogʻiga ping
+  qilinadi, javob boʻlmasa mashina qaytarib chiqariladi.
+- **Proksi** (`kube/proxy.ts`). Docker serverdagi bilan bir xil Caddy JSON (HTTP/3 va passiv health’siz) `torexploy`
+  namespace’idagi ConfigMap’da turadi: yangi va oxirgi qabul qilingan konfiguratsiya. Caddy bitta replikali
+  Deployment, sertifikatlari PVC’da (boʻlmasa emptyDir), tashqariga `LoadBalancer` servis (`externalTrafficPolicy:
+  Local`). Ingress obyektlari ishlatilmaydi.
+- **Ilova** (`kube/workloads.ts`). Loyiha uchun namespace (`ploy-<id>`) va uni boshqalardan ajratadigan
+  NetworkPolicy; ilova uchun Deployment, Service, oʻzgaruvchilar uchun har deploy’da yangi oʻzgarmas Secret, registr
+  logini uchun pull Secret, avtomatik koʻpaytirish yoqilsa HorizontalPodAutoscaler (CPU, limitning 70 %). Podlar
+  `RuntimeDefault` seccomp bilan ishlaydi va mashinalarga yoyiladi. Toʻxtatish replikani 0 ga tushiradi, qayta ishga
+  tushirish va rollback rolling update.
+- **Image.** Image ilovasi yigʻish serverida tortilib, digest’i mahkamlanadi. Koddan yigʻilgan image klaster
+  koʻrsatgan registrga yuboriladi (`DockerClient.pushImage`) va `repo@sha256:…` koʻrinishida joylashtiriladi;
+  registr yoʻq boʻlsa yoki yigʻish serverining arxitekturasi klasterda boʻlmasa, deploy sababi bilan rad etiladi
+  (`kube_registry_missing`, `kube_arch_mismatch`).
+- **Kuzatish.** Reconciler har 15 soniyada klasterni koʻradi: yoʻqolgan Deployment qayta joylashtiriladi,
+  crash-loop `crashed` boʻladi, egasiz qolgan obyektlar oʻchiriladi. Loglar, terminal va metrikalar (`kube/pods.ts`)
+  podlardan olinadi; metrikalar uchun klasterda metrics API boʻlishi kerak.
+- **Cheklovlar** (ataylab): bazalar, Compose, shablonlar, disklar, cron vazifalar, zaxira server va host shell
+  klasterda rad etiladi (sabab `kubernetes`); ilovaga PVC berilmaydi; HTTP/3 yoʻq; registrga yuborilgan teglar
+  oʻchirilmaydi.
+
+Birlik testlari `kube/fake.fixture.ts` dagi oʻrinbosar API server bilan ishlaydi. Haqiqiy klasterni
+`scripts/live/kube.ts` sinaydi (8.1).
+
 ## 6. Xavfsizlik
 
 | Xavf | Chora |
@@ -998,6 +1041,11 @@ Birlik testlari Docker va SSH oʻrnida oʻrinbosarlardan foydalanadi. Haqiqiy na
 `.github/workflows/live.yml` toza mashinaga panelni `deploy/install.sh` bilan oʻrnatadi, har biri oʻz Docker’iga ega
 uchta “server” ni SSH paroli orqali ulaydi, deploy, terminal, katta arxiv, zaxira, uzilish va panelning boshqa mashinada
 tiklanishini oxirigacha bajaradi. U administrator yaratadi va maʼlumotni oʻchiradi: ishlab turgan panelda hech qachon ishga tushirilmaydi.
+
+Kubernetes uchun shu workflow’ning ikkinchi job’i `scripts/live/kube.ts` ni yurgizadi: rasmiy `rancher/k3s`
+image’idan ikki mashinali klaster kubeconfig bilan ulanadi (image va registr orqali yigʻilgan ilova, ikki mashinada
+uch replika, log, terminal, metrika, uzilishsiz yangilash, muvaffaqiyatsiz versiya, rollback, toʻxtatish, crash,
+autoscaler, oʻchirish), va ikkita systemd mashinasiga panel k3s’ni oʻzi oʻrnatib, ikkinchisini klasterga qoʻshadi.
 
 - Unit: kripto (RFC 6238 vektorlari), cron, tar (tizim `tar` bilan tekshiriladi), stack aniqlash, env.
 - Protokol: Docker client unix socket'dagi server bilan (version negotiation, demux, xato semantikasi).

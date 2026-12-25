@@ -527,6 +527,47 @@ export const guide: GuideContent = {
           ],
         },
         {
+          id: "kubernetes",
+          icon: "layers",
+          title: "Kubernetes",
+          summary: "Connect a cluster to spread applications over several machines and add copies under load. A Docker server is enough for most.",
+          to: "/servers",
+          blocks: [
+            { type: "p", text: "A Kubernetes cluster is one more server in the list: you pick it like any server when creating an application. Choose it when an application has to run on several machines, keep working when one of them goes down, or add copies by itself under load. When one or two servers are enough, a Docker server is simpler and is the recommended choice." },
+            {
+              type: "steps",
+              items: [
+                { title: "Connect an existing cluster", text: "[Servers](/servers) → Add server → Kubernetes → Existing cluster. Paste the cluster’s kubeconfig, complete: `kubectl config view --minify --flatten --raw` prints it. For clusters in a cloud (GKE, EKS, AKS) use the script in the “Managed cloud” part of the dialog: it creates access of its own for the panel." },
+                { title: "Or install k3s", text: "Add server → Kubernetes → Install k3s. The panel signs in to an empty machine over SSH and installs k3s. The machine needs at least 2 GB of memory and free ports 80 and 443. Neither the panel’s own machine nor a Docker server will do." },
+                { title: "Choose a registry", text: "For applications built from source, choose a registry and a repository in the “Where images go” card on the cluster’s page. Connect the registry first on [Settings → Registries](/settings/registries). Its login needs the right to write (push)." },
+                { title: "Add machines", text: "On a k3s cluster, “Add machine” signs in to a new machine once and joins it to the cluster. UDP 51820 and TCP 6443 and 10250 have to be open between the machines. To an existing cluster you add machines with its own tools." },
+              ],
+            },
+            {
+              type: "table",
+              head: ["Works on a cluster", "Stays on Docker servers"],
+              rows: [
+                ["Web applications and workers: from git, an image or an archive", "Databases and the file store"],
+                ["Deploy, rollback, restart", "Compose stacks and templates"],
+                ["Variables, domains and HTTPS", "Volumes and their backups"],
+                ["Logs, terminal, monitoring", "Cron jobs"],
+                ["Replicas and autoscaling under load", "Standby server and project import"],
+              ],
+            },
+            { type: "tip", tone: "work", title: "An image reaches a cluster only through a registry", text: "Nothing is built in the cluster itself: the application is built on a Docker server (usually the panel’s), pushed to the registry, and the cluster pulls it from there. Without a registry only applications from a ready image work. Short-lived tokens (those of AWS ECR, for example) are not supported, and pushed tags are not removed from the registry." },
+            {
+              type: "list",
+              items: [
+                "An application on a cluster cannot be linked to a database in one click: turn on the database’s public access and enter its address as a variable. Such a connection is not encrypted.",
+                "No volume is attached to an application: files it writes are lost when its pod is replaced.",
+                "One cluster belongs to one panel: it cannot be connected to a second one.",
+                "Autoscaling looks at processor use, with the threshold fixed at 70 percent. The cluster needs the metrics API (`metrics-server`) for it.",
+                "When another ingress holds ports 80 and 443 of the cluster, domains do not open. HTTP/3 does not work on a cluster.",
+              ],
+            },
+          ],
+        },
+        {
           id: "settings",
           icon: "settings",
           title: "Platform settings",

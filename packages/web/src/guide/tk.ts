@@ -983,6 +983,85 @@ export const guide: GuideContent = {
           ],
         },
         {
+          id: 'kubernetes',
+          icon: 'layers',
+          title: 'Kubernetes',
+          summary: 'Programmalary birnäçe maşyna ýaýratmak we ýüklenmä görä köpeltmek üçin klaster birikdiriň. Köpüsine Docker serweri ýeterlik.',
+          to: '/servers',
+          blocks: [
+            {
+              type: 'p',
+              text: 'Kubernetes klasteri serwerleriň sanawyndaky ýene bir serwerdir: programma döredilende ony adaty serwer ýaly saýlaýarsyňyz. Ony programma birnäçe maşynda işlemeli, bir maşyn öçende hem durmaly däl ýa-da ýüklenme artanda özi köpelmeli bolanda saýlaň. Bir-iki serwer ýeterlik bolsa, Docker serweri ýönekeýräk we maslahat berilýär.',
+            },
+            {
+              type: 'steps',
+              items: [
+                {
+                  title: 'Taýýar klasteri birikdirmek',
+                  text: '[Serwerler](/servers) → Serwer goşmak → Kubernetes → Taýýar klaster. Klasteriň kubeconfig faýlyny doly görnüşde goýuň: ony `kubectl config view --minify --flatten --raw` buýrugy çykarýar. Bulutdaky klasterler (GKE, EKS, AKS) üçin penjiredäki “Dolandyrylýan bulut” bölümindäki skripti ulanyň: ol panel üçin aýratyn giriş döredýär.',
+                },
+                {
+                  title: 'Ýa-da k3s ornaşdyrmak',
+                  text: 'Serwer goşmak → Kubernetes → k3s ornaşdyrmak. Panel boş maşyna SSH arkaly girip, k3s ornaşdyrýar. Maşynda iň azyndan 2 GB ýat bolmaly, 80 we 443 portlar boş bolmaly. Paneliň duran maşyny hem, Docker serweri hem ýaramaýar.',
+                },
+                {
+                  title: 'Reýestri saýlamak',
+                  text: 'Koddan gurnalýan programmalar üçin klaster sahypasyndaky “Obrazlar nirä iberilýär” kartasynda reýestri we repozitoriýi saýlaň. Reýestri ilki [Sazlamalar → Reýestrler](/settings/registries) sahypasynda birikdiriň. Onuň logininiň ýazmak (push) hukugy bolmaly.',
+                },
+                {
+                  title: 'Maşyn goşmak',
+                  text: 'k3s klasterinde “Maşyn goşmak” täze maşyna bir gezek girip, ony klastere birikdirýär. Maşynlaryň arasynda UDP 51820, şeýle hem TCP 6443 we 10250 portlar açyk bolmaly. Taýýar klastere maşynlary onuň öz gurallary bilen goşýarsyňyz.',
+                },
+              ],
+            },
+            {
+              type: 'table',
+              head: [
+                'Klasterde işleýär',
+                'Docker serwerlerinde galýar',
+              ],
+              rows: [
+                [
+                  'Web programmalar we fon işçileri: git, obraz ýa-da arhiwden',
+                  'Bazalar we faýl ammary',
+                ],
+                [
+                  'Ýerleşdirmek, yzyna gaýtarmak, täzeden işletmek',
+                  'Compose stekleri we şablonlar',
+                ],
+                [
+                  'Üýtgeýänler, domenler we HTTPS',
+                  'Tomlar we olaryň ätiýaçlyk nusgalary',
+                ],
+                [
+                  'Loglar, terminal, monitoring',
+                  'Cron işleri',
+                ],
+                [
+                  'Replikalar we ýüklenmä görä awtomatik giňelme',
+                  'Ätiýaçlyk serwer we taslamany import etmek',
+                ],
+              ],
+            },
+            {
+              type: 'tip',
+              tone: 'work',
+              title: 'Obraz klastere diňe reýestr arkaly ýetýär',
+              text: 'Klasteriň özünde gurnalmaýar: programma Docker serwerinde (adatça paneliň serwerinde) gurnalýar, reýestre iberilýär we klaster ony şol ýerden çekýär. Reýestr saýlanmadyk bolsa, diňe taýýar obrazly programmalar işleýär. Gysga möhletli tokenler (meselem, AWS ECR tokenleri) goldanylmaýar, iberilen tegler bolsa reýestrden pozulmaýar.',
+            },
+            {
+              type: 'list',
+              items: [
+                'Klasterdäki programmany baza bir basyşda birikdirip bolmaýar: bazanyň daşky girişini açyň we salgysyny üýtgeýän hökmünde giriziň. Şeýle birikme şifrlenmedik bolýar.',
+                'Programma tom birikdirilmeýär: programmanyň ýazan faýllary pod çalşylanda ýitýär.',
+                'Bir klaster bir panele degişli: ony ikinji panele birikdirip bolmaýar.',
+                'Awtomatik giňelme prosessor sarpyna seredýär, çägi 70 göterim edip bellenen. Munuň üçin klasterde metrics API (`metrics-server`) bolmaly.',
+                'Klasteriň 80 we 443 portlaryny başga ingress eýelän bolsa, domenler açylmaýar. HTTP/3 klasterde işlemeýär.',
+              ],
+            },
+          ],
+        },
+        {
           id: 'settings',
           icon: 'settings',
           title: 'Platformanyň sazlamalary',

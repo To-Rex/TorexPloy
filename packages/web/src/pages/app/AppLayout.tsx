@@ -20,7 +20,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useApp, useProject, useTemplates } from '../../lib/queries.ts';
+import { keys, useApp, useAppContainers, useProject, useTemplates } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 import { NotFound } from '../../app/RouteError.tsx';
 import { TemplateMark } from '../projects/TemplatesDialog.tsx';
@@ -168,6 +168,10 @@ export function AppLayout() {
   const project = useProject(data?.projectId ?? '');
   const templates = useTemplates(data?.templateId != null);
   const template = templates.data?.find((candidate) => candidate.id === data?.templateId);
+  const cluster = data?.serverKind === 'kubernetes';
+  // With autoscaling on, the number of copies is whatever the cluster runs now.
+  const scaling = cluster && data.autoscaleMax !== null;
+  const pods = useAppContainers(appId, scaling);
   const [terminal, setTerminal] = useState(false);
   const [editing, setEditing] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -202,11 +206,12 @@ export function AppLayout() {
     if (data === undefined) return;
     const result = await confirm({
       title: m.appSettings.deleteTitle,
-      text: compose ? m.compose.deleteText : m.appSettings.deleteText,
+      text: cluster ? m.kube.app.deleteText : compose ? m.compose.deleteText : m.appSettings.deleteText,
       confirmLabel: m.common.delete,
       danger: true,
       typeToConfirm: data.name,
-      checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData },
+      // On a cluster an application has no volumes to keep or drop.
+      ...(cluster ? {} : { checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData } }),
     });
     if (result.confirmed) remove.mutate(result.checked);
   };
@@ -236,7 +241,7 @@ export function AppLayout() {
                     <Server aria-hidden="true" />
                     {data.serverName}
                   </span>
-                  {data.replicas > 1 && <span>{plural(m.app.replicas, data.replicas)}</span>}
+                  {((scaling ? pods.data?.length : undefined) ?? data.replicas) > 1 && <span>{plural(m.app.replicas, (scaling ? pods.data?.length : undefined) ?? data.replicas)}</span>}
                 </div>
               )}
             </div>
@@ -297,8 +302,8 @@ export function AppLayout() {
                 { to: `${base}/deployments`, label: m.app.tabs.deployments, icon: <Rocket aria-hidden="true" /> },
                 { to: `${base}/logs`, label: m.app.tabs.logs, icon: <ScrollText aria-hidden="true" /> },
                 { to: `${base}/monitoring`, label: m.app.tabs.monitoring, icon: <Activity aria-hidden="true" /> },
-                // Compose stacks declare their own jobs in the file.
-                ...(compose || preview ? [] : [{ to: `${base}/schedules`, label: m.app.tabs.schedules, icon: <CalendarClock aria-hidden="true" /> }]),
+                // Compose stacks declare their own jobs in the file; a cluster runs none.
+                ...(compose || preview || cluster ? [] : [{ to: `${base}/schedules`, label: m.app.tabs.schedules, icon: <CalendarClock aria-hidden="true" /> }]),
                 ...(preview ? [] : [{ to: `${base}/advanced`, label: m.app.tabs.advanced, icon: <SlidersHorizontal aria-hidden="true" /> }]),
               ]}
             />

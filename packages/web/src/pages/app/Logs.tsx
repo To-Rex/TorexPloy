@@ -11,7 +11,7 @@ import { LogWindowPicker, useLogWindow } from '../../components/LogWindow.tsx';
 import { EmptyState, Segmented, Select } from '../../components/ui.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { useLogStream } from '../../lib/logs.ts';
-import { useCompose } from '../../lib/queries.ts';
+import { useAppContainers, useCompose } from '../../lib/queries.ts';
 import { useAppContext } from './AppLayout.tsx';
 
 export function LogsTab() {
@@ -21,6 +21,10 @@ export function LogsTab() {
   const serving = active !== null && app.status !== 'stopped';
   const compose = app.kind === 'compose';
   const stack = useCompose(app.id, compose);
+  const cluster = app.serverKind === 'kubernetes';
+  // On a cluster the number of copies moves by itself: the picker follows the pods that run now.
+  const pods = useAppContainers(app.id, cluster && serving);
+  const replicas = cluster ? (pods.data?.length ?? app.replicas) : app.replicas;
   const [service, setService] = useState('');
   const [replica, setReplica] = useState<number | null>(null);
   const window = useLogWindow();
@@ -60,10 +64,10 @@ export function LogsTab() {
               options={[{ value: '', label: m.compose.allServices }, ...services.map((name) => ({ value: name, label: name }))]}
             />
           )}
-          {!compose && app.replicas > 1 && (
+          {!compose && replicas > 1 && (
             <Select value={replica === null ? '' : String(replica)} onChange={(event) => setReplica(event.target.value === '' ? null : Number(event.target.value))} aria-label={m.logs.replicaFilter} style={{ width: 'auto' }}>
               <option value="">{m.logs.replicaAll}</option>
-              {Array.from({ length: app.replicas }, (_, index) => (
+              {Array.from({ length: replicas }, (_, index) => (
                 <option key={index} value={index}>
                   {t(m.logs.replica, { n: index + 1 })}
                 </option>
@@ -74,7 +78,7 @@ export function LogsTab() {
         </>
       }
     >
-      <LogViewer lines={shown} showReplica={app.replicas > 1} empty={state === 'connecting' ? m.logs.connecting : m.logs.empty} name={`${app.slug}-logs`} onClear={clear} />
+      <LogViewer lines={shown} showReplica={replicas > 1} empty={state === 'connecting' ? m.logs.connecting : m.logs.empty} name={`${app.slug}-logs`} onClear={clear} />
     </Card>
   );
 }

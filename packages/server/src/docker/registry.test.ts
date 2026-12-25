@@ -9,7 +9,9 @@ import { cliAuths, registryAuthHeader } from './registry.ts';
 test('the X-Registry-Auth header is base64url JSON, with Docker Hub under its v1 index URL', () => {
   const decode = (header: string) => JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as Record<string, string>;
   const header = registryAuthHeader({ serverAddress: 'ghcr.io', username: 'robot', password: 'p/a+s?s' });
-  assert.match(header, /^[A-Za-z0-9_-]+$/, 'url-safe alphabet, no padding');
+  assert.match(header, /^[A-Za-z0-9_-]+=*$/, 'url-safe alphabet');
+  // Docker reads it with Go's padded alphabet, where a length that is no multiple of four is not decoded at all.
+  for (const password of ['p', 'pp', 'ppp']) assert.equal(registryAuthHeader({ serverAddress: 'ghcr.io', username: 'robot', password }).length % 4, 0);
   assert.deepEqual(decode(header), { username: 'robot', password: 'p/a+s?s', serveraddress: 'ghcr.io' });
   assert.equal(decode(registryAuthHeader({ serverAddress: 'docker.io', username: 'u', password: 'p' })).serveraddress, 'https://index.docker.io/v1/');
 });

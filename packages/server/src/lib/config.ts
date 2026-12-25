@@ -43,6 +43,10 @@ export interface AppConfig {
   hostProc: string;
   /** IANA time zone handed to template apps that need one. */
   timezone: string;
+  /** A kubeconfig may point at this machine or a link-local address, and over plain http (`PLOY_KUBE_ALLOW_LOCAL`): tests, and a cluster on the panel's own machine. */
+  kubeAllowLocal: boolean;
+  /** The k3s release the panel installs on a machine (`PLOY_K3S_VERSION`). */
+  k3sVersion: string;
   version: string;
   /** Git commit the running build was made from (`PLOY_COMMIT`, set by the image build); null for a checkout. */
   commit: string | null;
@@ -254,6 +258,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     throw new ConfigError('PLOY_PUBLIC_URL must be an origin such as https://deploy.example.com');
   }
 
+  const k3sVersion = str(env, 'PLOY_K3S_VERSION') ?? 'v1.37.4+k3s1';
+  // It is put into the script that installs k3s on a machine.
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\+k3s\d+$/.test(k3sVersion)) throw new ConfigError('PLOY_K3S_VERSION must be a k3s release such as v1.37.4+k3s1');
+
   const defaultDist = join(repoRoot, 'packages/web/dist');
   const webDist = str(env, 'PLOY_WEB_DIST') ?? defaultDist;
 
@@ -275,6 +283,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     failoverAfterMs: int(env, 'PLOY_FAILOVER_MINUTES', 5, 2, 1_440) * 60_000,
     hostProc: str(env, 'PLOY_HOST_PROC') ?? '/proc',
     timezone: str(env, 'PLOY_TIMEZONE') ?? 'Asia/Tashkent',
+    kubeAllowLocal: bool(env, 'PLOY_KUBE_ALLOW_LOCAL', false),
+    k3sVersion,
     version: readVersion(),
     commit: buildCommit(env),
     builtAt: str(env, 'PLOY_BUILT_AT') ?? null,

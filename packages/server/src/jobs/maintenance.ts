@@ -72,7 +72,8 @@ export class Maintenance {
 
   async pruneDocker(): Promise<void> {
     for (const server of this.ctx.stores.servers.listAll()) {
-      if (server.status !== 'ready') continue;
+      // A cluster has no Docker: its nodes clean up their images themselves.
+      if (server.status !== 'ready' || server.kind === 'kubernetes') continue;
       try {
         const docker = await this.ctx.connections.docker(server.id);
         const cache = await docker.pruneBuildCache(BUILD_CACHE_MAX_AGE_HOURS);

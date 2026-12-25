@@ -6,11 +6,13 @@ import { useSearchParams } from 'react-router';
 import { Activity, Server } from 'lucide-react';
 import { Card, Frame } from '../components/Frame.tsx';
 import { usePageMeta } from '../components/PageMeta.tsx';
+import { Rich } from '../components/Rich.tsx';
 import { Status } from '../components/Status.tsx';
-import { EmptyState, Select, Skeleton } from '../components/ui.tsx';
+import { Callout, EmptyState, Select, Skeleton } from '../components/ui.tsx';
 import { useI18n } from '../i18n/index.tsx';
 import { useServers } from '../lib/queries.ts';
 import { HostCharts } from './servers/HostCharts.tsx';
+import { nodeTotals } from './servers/Kube.tsx';
 
 /** The server a page is about: `?server=` when given, else the first ready one. */
 export function useChosenServer() {
@@ -41,9 +43,10 @@ export function ServerPicker({ list, value, onChange }: { list: { id: string; na
 }
 
 export function MonitoringPage() {
-  const { m } = useI18n();
+  const { m, t } = useI18n();
   usePageMeta([{ label: m.monitoring.title }]);
   const { servers, list, chosen, choose } = useChosenServer();
+  const cluster = chosen?.kubernetes ?? null;
   return (
     <div className="page">
       <Frame
@@ -59,10 +62,21 @@ export function MonitoringPage() {
         ) : (
           <Card
             title={chosen.name}
-            description={chosen.docker === null ? m.monitoring.serverHint : `Docker ${chosen.docker.version}, ${chosen.docker.os} ${chosen.docker.arch}`}
+            description={
+              cluster !== null && cluster.version !== null
+                ? `${m.kube.name} ${cluster.version}, ${t(m.kube.nodesReady, { ready: nodeTotals(cluster.nodes).ready, total: cluster.nodes.length })}`
+                : chosen.docker === null
+                  ? m.monitoring.serverHint
+                  : `Docker ${chosen.docker.version}, ${chosen.docker.os} ${chosen.docker.arch}`
+            }
             actions={<Status kind="server" status={chosen.status} />}
           >
-            <HostCharts key={chosen.id} serverId={chosen.id} />
+            {cluster !== null && cluster.version !== null && !cluster.metrics && (
+              <Callout tone="info">
+                <Rich text={m.kube.server.noMetrics} />
+              </Callout>
+            )}
+            <HostCharts key={chosen.id} serverId={chosen.id} cluster={cluster !== null} />
           </Card>
         )}
       </Frame>

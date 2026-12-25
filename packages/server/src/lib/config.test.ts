@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pluginDirs } from '../docker/cli.ts';
-import { gitHead, resolveDockerSocket, updateConfig } from './config.ts';
+import { gitHead, loadConfig, resolveDockerSocket, updateConfig } from './config.ts';
 
 const none = () => false;
 
@@ -87,5 +87,22 @@ test('the running commit of a checkout is read from .git: a branch ref, a packed
     assert.equal(gitHead(tree), 'd'.repeat(40));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cluster settings: local addresses stay refused and k3s is pinned unless the environment says otherwise', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'ploy-config-'));
+  const load = (env: NodeJS.ProcessEnv) => loadConfig({ PLOY_SECRET_KEY: 'k'.repeat(48), ...env }, { dataDir });
+  try {
+    const defaults = load({});
+    assert.deepEqual([defaults.kubeAllowLocal, defaults.k3sVersion], [false, 'v1.37.4+k3s1']);
+    const custom = load({ PLOY_KUBE_ALLOW_LOCAL: 'true', PLOY_K3S_VERSION: 'v1.36.2-rc1+k3s2' });
+    assert.deepEqual([custom.kubeAllowLocal, custom.k3sVersion], [true, 'v1.36.2-rc1+k3s2']);
+
+    // The version reaches a shell script on the machine, so only a release name passes.
+    for (const version of ['latest', 'v1.37.4', '1.37.4+k3s1', 'v1.37.4+k3s1; reboot', 'v1.37.4+k3s1 $(id)']) assert.throws(() => load({ PLOY_K3S_VERSION: version }), /PLOY_K3S_VERSION/, version);
+    assert.throws(() => load({ PLOY_KUBE_ALLOW_LOCAL: 'maybe' }), /PLOY_KUBE_ALLOW_LOCAL/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });

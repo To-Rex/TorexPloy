@@ -150,7 +150,8 @@ function builderAvailable(buildType: string): boolean {
 export async function analyzeImport(ctx: Context, transfer: TransferRecord, manifest: Manifest, info: ArchiveInfo, requestedServerId: string | null, github: Map<string, { installationId: number; account: string }>): Promise<ImportAnalysisDto> {
   const { stores } = ctx;
   const teamId = transfer.teamId;
-  const servers = stores.servers.listForTeam(teamId);
+  // A project brings databases, stacks and volumes with it: only a Docker server can take one.
+  const servers = stores.servers.listForTeam(teamId).filter((server) => server.kind !== 'kubernetes');
   const chosen = servers.find((server) => server.id === requestedServerId) ?? servers.find((server) => server.status === 'ready') ?? servers[0];
   const serviceNames = new Map(manifest.services.map((service) => [service.id, service.name]));
 

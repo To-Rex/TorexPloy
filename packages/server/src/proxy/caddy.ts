@@ -48,6 +48,10 @@ export interface CaddyConfigInput {
   /** Overridable for tests; production always uses 80/443. */
   httpPort?: number;
   httpsPort?: number;
+  /** Off for a cluster: its load balancer is asked for TCP only. */
+  http3?: boolean;
+  /** Off for a cluster: the only upstream is a Service, and Kubernetes already takes unready pods out of it. */
+  passiveHealth?: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -79,7 +83,7 @@ function routeMatch(route: ProxyRoute): Json[] {
   return prefix === '/' ? hostMatch([route.host]) : [{ host: [route.host], path: [prefix, `${prefix}/*`] }];
 }
 
-function proxyHandler(upstreams: string[], stream = false): Json {
+function proxyHandler(upstreams: string[], stream: boolean, passiveHealth: boolean): Json {
   return {
     handler: 'reverse_proxy',
     upstreams: upstreams.map((dial) => ({ dial })),
@@ -93,7 +97,7 @@ function proxyHandler(upstreams: string[], stream = false): Json {
       try_interval: '250ms',
       retries: 2,
     },
-    health_checks: { passive: { fail_duration: '10s', max_fails: 2, unhealthy_status: [502, 503, 504] } },
+    ...(passiveHealth ? { health_checks: { passive: { fail_duration: '10s', max_fails: 2, unhealthy_status: [502, 503, 504] } } } : {}),
     transport: { protocol: 'http', dial_timeout: '5s', keep_alive: { enabled: true, idle_timeout: '60s' } },
   };
 }
@@ -107,7 +111,7 @@ function unavailableHandler(label: string): Json {
   };
 }
 
-function routeFor(route: ProxyRoute): Json {
+function routeFor(route: ProxyRoute, passiveHealth: boolean): Json {
   const hsts = route.https ? [{ handler: 'headers', response: { set: { 'Strict-Transport-Security': ['max-age=31536000'] } } }] : [];
   if (route.redirectTo != null) {
     return {
@@ -122,7 +126,7 @@ function routeFor(route: ProxyRoute): Json {
     handle: [
       ...hsts,
       ...(route.stripPath === true && prefix !== '/' && route.upstreams.length > 0 ? [{ handler: 'rewrite', strip_path_prefix: prefix }] : []),
-      route.upstreams.length > 0 ? proxyHandler(route.upstreams, route.stream === true) : unavailableHandler(route.label),
+      route.upstreams.length > 0 ? proxyHandler(route.upstreams, route.stream === true, passiveHealth) : unavailableHandler(route.label),
     ],
     terminal: true,
   };
@@ -147,6 +151,7 @@ export function buildCaddyConfig(input: CaddyConfigInput): Json {
   const httpsRoutes = routes.filter((route) => route.https);
   const httpRoutes = routes.filter((route) => !route.https);
   const httpsHosts = [...new Set(httpsRoutes.map((route) => route.host))];
+  const toRoute = (route: ProxyRoute): Json => routeFor(route, input.passiveHealth !== false);
 
   const redirects = httpsRoutes.length === 0
     ? []
@@ -173,7 +178,7 @@ export function buildCaddyConfig(input: CaddyConfigInput): Json {
   const servers: Json = {
     http: {
       listen: [`:${input.httpPort ?? 80}`],
-      routes: [...redirects, ...httpRoutes.map(routeFor), NOT_FOUND],
+      routes: [...redirects, ...httpRoutes.map(toRoute), NOT_FOUND],
       automatic_https: { disable: true },
     },
   };
@@ -181,8 +186,8 @@ export function buildCaddyConfig(input: CaddyConfigInput): Json {
   if (httpsRoutes.length > 0) {
     servers.https = {
       listen: [`:${input.httpsPort ?? 443}`],
-      routes: [...httpsRoutes.map(routeFor), NOT_FOUND],
-      protocols: ['h1', 'h2', 'h3'],
+      routes: [...httpsRoutes.map(toRoute), NOT_FOUND],
+      protocols: input.http3 === false ? ['h1', 'h2'] : ['h1', 'h2', 'h3'],
       // We emit our own redirects on :80 so their order relative to other routes is explicit.
       automatic_https: { disable_redirects: true },
     };

@@ -51,8 +51,8 @@ const KEEP = new Set(
   discord dist django dns docker dockerfile domains download drive drop dump edit email embedding encrypt enter enum env erp esc
   etf event events excel exclude explain f fa faq files filestore firefox firewall foreign fork fssl full gantt gb ghcr git gitea
   github gitlab globe go google gpt gpu grafana grid grok group guide gz hammer harbor hard headless health help heroku history
-  hmac hook hostname hr html http https hub hugo iana icloud id image imagine incoming increment info insert install ip issue java
-  joplin js json k kb key keys latest layers layout let’s lifecycle lines linux list livesync llm localhost loop low mac macos
+  hmac hook hostname hr html http https hub hugo iana icloud id image imagine incoming increment info ingress insert install ip issue java
+  joplin js json k kb key keys kubeconfig kubectl kubernetes latest layers layout let’s lifecycle lines linux list livesync llm load localhost loop low mac macos
   maintainer make manga mariadb markdown marketing mb mcp merge merged minimalist minio mode modules mongodb ms multipart mysql n
   native navigation net netlify network newbot nextcloud nexus nginx nixpacks node not notifications notion now npm null oauth
   obsidian ocr office oidc ollama open openai openrouter openssh optimize owner p packages paketo passkey password path pdf pem
@@ -60,12 +60,12 @@ const KEEP = new Set(
   procfile production project projects public pull puppeteer put python qr r rabbitmq rag railpack railway ram rawdatabot rclone
   reachable read readme recreate redis refresh refused reindex repositories repository request requests rocket roles rolling root
   rsa rss ruby run rust salesforce saml schedules scopes scout scroll sdk seaweedfs secret security send sensor sentry services
-  settings sh sha shell shield shift signature sigv skill slack smtp sock source spa space sparkles sql sqlite ssh ssl sso steps
-  stdio storefront streamable subsonic sudo table tar target tb team telegram templates terraform timeout title tls torex torexai
+  settings sh sha shell shield shift signature sigv skill slack smtp sock source spa space sparkles sql sqlite ssh sshd ssl sso steps
+  stdio storefront streamable subsonic sudo systemd table tar target tb team telegram templates terraform timeout title tls torex torexai
   torexbuilder torexploy totp trace traefik transfer transfers trello trigger troubleshooting truncate tz ubuntu unique update
   updated updater updates upload uploads url used user userinfobot users utc v vacuum var variable versioning vite volume vs
   vscode webdav webhooks webui where wildcard windows windsurf with word wordpress work worker workspace wrench write x xai
-  youtube zapier zed zerossl zip
+  yes youtube zapier zed zerossl zip
 `.split(/\s+/).filter(Boolean),
 );
 

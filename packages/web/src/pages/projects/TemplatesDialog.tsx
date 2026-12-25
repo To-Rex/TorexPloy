@@ -12,7 +12,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useCatalog, useServers, useTemplates } from '../../lib/queries.ts';
+import { keys, useCatalog, useDockerServers, useTemplates } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 
 const TILE_COLORS = ['#2746C7', '#0C9A8A', '#B7791F', '#C73340', '#7A4FD0', '#2F7FC1', '#B85C38', '#4F8A3C', '#5B6478'];
@@ -115,7 +115,7 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
   const { m, t, plural } = useI18n();
   const navigate = useNavigate();
   const templates = useTemplates(open);
-  const servers = useServers();
+  const servers = useDockerServers();
   const catalog = useCatalog();
   const [picked, setPicked] = useState<TemplateDto | null>(null);
   const [name, setName] = useState('');

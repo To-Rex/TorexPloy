@@ -14,15 +14,20 @@
  * survives restarts. One deployment runs per application at a time; overall
  * concurrency follows the platform's build-concurrency setting. A newer
  * queued deployment supersedes older queued ones for the same application.
+ *
+ * On a Kubernetes cluster the stages are the same up to the image; the
+ * rollout is then the cluster's own (`kube/workloads.ts`): it replaces the
+ * pods while the old ones serve, and the previous version is put back when
+ * the new one does not get ready.
  */
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isTerminalDeployment, type DeploymentTrigger } from '@ploy/shared';
+import { DOCKER_HUB, imageRegistryHost, isTerminalDeployment, type DeploymentTrigger } from '@ploy/shared';
 import { buildWorkDir, checkout, cloneUrl } from '../build/git.ts';
 import { runBuild, settingsOf, type DeployPlan } from '../build/index.ts';
 import { emit, type Context } from '../context.ts';
-import type { DockerClient } from '../docker/client.ts';
-import { cliAuths, registryAuthHeader } from '../docker/registry.ts';
+import type { DockerClient, ImageInspect } from '../docker/client.ts';
+import { cliAuths, dockerConfigKey, registryAuthHeader } from '../docker/registry.ts';
 import {
   appContainer,
   appPrefix,
@@ -37,10 +42,12 @@ import {
   LABEL_TEAM,
   projectNetwork,
 } from '../docker/naming.ts';
+import { kubeName } from '../kube/names.ts';
+import type { KubePull } from '../kube/workloads.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { DEFAULT_APP_PORT } from '../proxy/manager.ts';
-import type { ApplicationRecord, DeploymentRecord, UploadInfo, VolumeRecord } from '../store/index.ts';
-import { builderFor, moveImage } from './build-server.ts';
+import type { ApplicationRecord, DeploymentRecord, ServerRecord, Stores, UploadInfo, VolumeRecord } from '../store/index.ts';
+import { builderFor, clusterBuilder, deliverImage, moveImage } from './build-server.ts';
 import { resolveAppEnv, withPlatformEnv } from './env.ts';
 import { LogWriter, logPath, removeLog } from './logs.ts';
 import { humanBytes, removeUploads, unpackUpload, uploadPath } from './uploads.ts';
@@ -49,9 +56,11 @@ import { humanBytes, removeUploads, unpackUpload, uploadPath } from './uploads.t
 export const APP_CAPABILITIES = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT'];
 
 const HISTORY_LIMIT = 50;
-const WORKER_STABILITY_MS = 10_000;
-const PROBE_INTERVAL_MS = 2_000;
-const STOP_TIMEOUT_SEC = 30;
+export const WORKER_STABILITY_MS = 10_000;
+export const PROBE_INTERVAL_MS = 2_000;
+export const STOP_TIMEOUT_SEC = 30;
+/** How long `stop` and `destroy` wait for a cancelled deployment to leave its cluster as it was; the reconciler finishes what a slower one leaves. */
+const CANCEL_WAIT_MS = 60_000;
 
 export interface EnqueueInput {
   app: ApplicationRecord;
@@ -113,6 +122,30 @@ export function appContainerSpec(input: ContainerSpecInput): Record<string, unkn
     },
     NetworkingConfig: { EndpointsConfig: { [network]: { Aliases: [app.slug] } } },
   };
+}
+
+/** The first port an image says it listens on. */
+function exposedPort(image: ImageInspect | null): number | undefined {
+  return Object.keys(image?.Config.ExposedPorts ?? {})
+    .map((key) => Number(key.split('/')[0]))
+    .find((port) => Number.isInteger(port) && port > 0);
+}
+
+/** An image's repository as Docker lists it in `RepoDigests`: without tag or digest, and on Docker Hub without the host and `library/`. */
+function repositoryOf(reference: string): string {
+  const name = reference.replace(/@.*$/, '').replace(/:[^/]*$/, '');
+  return imageRegistryHost(name) === DOCKER_HUB ? name.replace(/^[^/]*[.:][^/]*\//, '').replace(/^library\//, '') : name;
+}
+
+/** What a cluster signs in with to pull an image: the team's login for the registry the image is in, when it stored one. */
+export function kubePull(stores: Stores, teamId: string, image: string): KubePull | null {
+  const registry = stores.registries.forImage(teamId, image);
+  return registry === undefined ? null : { serverAddress: dockerConfigKey(registry.serverAddress), username: registry.username, password: registry.password };
+}
+
+/** Nothing is written to a cluster whose row is not ready: it may not answer, or belong to another panel. */
+function requireReady(server: ServerRecord): void {
+  if (server.status !== 'ready') throw new AppError('server_unreachable', `Server ${server.name} is not ready${server.statusMessage ? `: ${server.statusMessage}` : ''}`);
 }
 
 class Cancelled extends Error {
@@ -286,6 +319,18 @@ export class Deployer {
     this.ctx.gitProviders.reportCommit(app, deployment.commitSha, state, deployment.id);
   }
 
+  /** The cluster an application runs on; undefined on a Docker server. */
+  private clusterOf(app: ApplicationRecord): ServerRecord | undefined {
+    const server = this.ctx.stores.servers.get(app.serverId);
+    return server?.kind === 'kubernetes' ? server : undefined;
+  }
+
+  /** A cancelled deployment still puts the previous version back on its cluster; what scales or removes next waits for that, or it would be undone. */
+  private async cancelledEnded(applicationId: string): Promise<void> {
+    const deadline = Date.now() + CANCEL_WAIT_MS;
+    while (this.running.get(applicationId)?.controller.signal.aborted === true && Date.now() < deadline) await sleep(100);
+  }
+
   private async containerTail(docker: DockerClient, name: string, lines = 40): Promise<string> {
     try {
       const stream = await docker.containerLogs(name, { follow: false, tail: lines });
@@ -339,6 +384,10 @@ export class Deployer {
         throw new AppError('server_unreachable', `Server ${server?.name ?? app.serverId} is not ready${server?.statusMessage ? `: ${server.statusMessage}` : ''}`);
       }
       log.info(`Deployment ${queued.id} · ${queued.trigger} · ${app.name} on ${server.name}`);
+      if (server.kind === 'kubernetes') {
+        await this.deployToCluster(app, server, queued, previous, log, workDir, scratchDir, signal);
+        return;
+      }
       docker = await connections.docker(app.serverId);
 
       if (app.kind === 'compose') {
@@ -370,16 +419,7 @@ export class Deployer {
         }
         log.stage('build', `Reusing image ${image} — no build needed`);
       } else if (app.sourceType === 'image') {
-        // A private image pulls with the team's login for its registry, when one is stored.
-        const registry = stores.registries.forImage(app.teamId, app.image!);
-        log.stage('fetch', `Pulling ${app.image}${registry === undefined ? '' : ` (signed in to ${registry.serverAddress} as ${registry.username})`}`);
-        if (registry !== undefined) log.mask([registry.password]);
-        try {
-          await docker.pullImage(app.image!, (line) => log.write(line, 'stdout'), registry === undefined ? undefined : registryAuthHeader(registry), signal);
-        } catch (error) {
-          if (signal.aborted) throw error;
-          throw new AppError('bad_request', `Could not pull ${app.image}: ${errorMessage(error)}`, { params: { reason: 'pull_failed' } });
-        }
+        await this.pullSource(app, docker, log, signal);
         image = makeImageTag(app, queued.id);
         // Pin the exact pulled image so a later rollback is not affected by the tag moving upstream.
         await docker.tagImage(app.image!, imageRepository(app), idPart(queued.id));
@@ -397,28 +437,7 @@ export class Deployer {
       this.setAppStatus(app.id, 'deploying');
       this.emitDeployment(queued.id);
 
-      const resolved = resolveAppEnv(stores, app);
-      log.mask(resolved.secrets);
-      const userPort = resolved.env.PORT === undefined ? null : Number(resolved.env.PORT);
-      const imageInfo = await docker.inspectImage(image);
-      const exposed = Object.keys(imageInfo?.Config.ExposedPorts ?? {})
-        .map((key) => Number(key.split('/')[0]))
-        .find((port) => Number.isInteger(port) && port > 0);
-      const port =
-        app.kind === 'worker'
-          ? null
-          : (app.port ?? (userPort !== null && Number.isInteger(userPort) ? userPort : null) ?? plan?.defaultPort ?? exposed ?? DEFAULT_APP_PORT);
-      const primaryDomain = stores.domains.listForApplication(app.id).find((domain) => !domain.isGenerated) ?? stores.domains.listForApplication(app.id)[0];
-      const env = withPlatformEnv(resolved.env, {
-        ...(port === null ? {} : { PORT: String(port) }),
-        HOST: '0.0.0.0',
-        // The instance time zone, unless the app sets its own TZ. Running containers keep theirs until the next deploy.
-        TZ: stores.settings.timezone(),
-        PLOY_APP: app.slug,
-        PLOY_DEPLOYMENT_ID: queued.id,
-        ...(primaryDomain === undefined ? {} : { PLOY_PUBLIC_URL: `${primaryDomain.https ? 'https' : 'http'}://${primaryDomain.host}` }),
-        ...(stores.deployments.get(queued.id)?.commitSha ? { PLOY_GIT_COMMIT_SHA: stores.deployments.get(queued.id)!.commitSha! } : {}),
-      });
+      const { env, port, command } = this.runtime(app, queued, plan, exposedPort(await docker.inspectImage(image)), log);
 
       const network = projectNetwork(app.projectId);
       await docker.ensureNetwork(network, { [LABEL_MANAGED]: 'true', [LABEL_PROJECT]: app.projectId });
@@ -437,7 +456,6 @@ export class Deployer {
       }
 
       // ---------------------------------------------------------- start
-      const command = app.startCommand !== null && (plan === null || plan.mode === 'dockerfile') ? app.startCommand : null;
       log.stage('start', `Starting ${app.replicas} replica(s)${port === null ? '' : ` on port ${port}`}`);
       for (let replica = 0; replica < app.replicas; replica += 1) {
         throwIfAborted(signal);
@@ -525,15 +543,170 @@ export class Deployer {
     }
   }
 
-  private async buildFromSource(
-    app: ApplicationRecord,
-    deployment: DeploymentRecord,
-    docker: DockerClient,
+  /**
+   * The pipeline on a cluster. The image comes from a Docker that pulls or builds for it (a reused one needs none),
+   * and the rollout is the cluster's own: old pods serve until new ones are ready, and a failure or a cancel has
+   * put the previous version back by the time `workloads.deploy` throws.
+   */
+  private async deployToCluster(
+    queuedApp: ApplicationRecord,
+    server: ServerRecord,
+    queued: DeploymentRecord,
+    previous: DeploymentRecord | undefined,
     log: LogWriter,
     workDir: string,
     scratchDir: string,
     signal: AbortSignal,
-  ): Promise<{ image: string; plan: DeployPlan }> {
+  ): Promise<void> {
+    const { stores, connections, proxy, kube } = this.ctx;
+    if (queuedApp.kind === 'compose') throw new AppError('bad_request', 'A Compose stack runs on a Docker server, not on a Kubernetes cluster', { params: { reason: 'kubernetes' } });
+
+    // ------------------------------------------------------------ image
+    let image: string;
+    let plan: DeployPlan | null = null;
+    /** Set for an image the panel built: its pods go to nodes of that architecture. */
+    let arch: string | null = null;
+    let exposed: number | undefined;
+    if (queued.imageTag !== null) {
+      image = queued.imageTag;
+      log.stage('build', `Reusing image ${image} — no build needed`);
+      arch = await kube.workloads.archOf(queuedApp, image);
+      // No Docker holds the image to ask: the port it ran on before stands in for the one it names.
+      exposed = (queued.sourceDeploymentId === null ? undefined : stores.deployments.get(queued.sourceDeploymentId)?.port) ?? undefined;
+    } else if (queuedApp.sourceType === 'image') {
+      const builder = await connections.docker(clusterBuilder(this.ctx, server, queuedApp).id);
+      // An image with no variant for the builder's processor may have one for the nodes: they pull it by its name, unpinned.
+      await this.pullSource(queuedApp, builder, log, signal).catch((error: unknown) => {
+        if (!/no matching manifest|no match for platform/i.test(errorMessage(error))) throw error;
+        log.info(`${queuedApp.image} has no variant for the processor of the build server; the nodes of the cluster pull it by its name`);
+      });
+      const pulled = await builder.inspectImage(queuedApp.image!);
+      // The digest pins the exact pulled image, so a later rollback is not affected by the tag moving upstream. The builder
+      // may hold the same content from other repositories: only the entry of this one is the application's.
+      image = pulled?.RepoDigests?.find((entry) => repositoryOf(entry) === repositoryOf(queuedApp.image!)) ?? queuedApp.image!;
+      if (image !== queuedApp.image) log.info(`Pinned to ${image}`);
+      exposed = exposedPort(pulled);
+      stores.deployments.setImage(queued.id, image, null);
+    } else {
+      const result = await this.buildFromSource(queuedApp, queued, null, log, workDir, scratchDir, signal);
+      ({ image, plan } = result);
+      arch = result.built?.Architecture ?? null;
+      exposed = exposedPort(result.built);
+    }
+    throwIfAborted(signal);
+    const app = stores.applications.get(queuedApp.id)!;
+
+    // ---------------------------------------------------------- rollout
+    stores.deployments.setStatus(queued.id, 'deploying');
+    this.setAppStatus(app.id, 'deploying');
+    this.emitDeployment(queued.id);
+
+    const { env, port, command } = this.runtime(app, queued, plan, exposed, log);
+    const pull = kubePull(stores, app.teamId, image);
+    if (pull !== null) log.mask([pull.password]);
+    log.stage('start', `Starting ${app.replicas} replica(s)${port === null ? '' : ` on port ${port}`}`);
+    let applied = false;
+    // A pull that fails here does not mark the deployment the image came from as gone: a time-out, a rate limit and a node
+    // without network fail the same way, and it must stay possible to restart or roll back to it.
+    await kube.workloads.deploy({
+      server,
+      app,
+      teamId: app.teamId,
+      deploymentId: queued.id,
+      image,
+      port,
+      env,
+      command: command === null ? null : ['sh', '-c', command],
+      arch,
+      pull,
+      activeDeploymentId: previous?.id ?? null,
+      activePort: previous?.port ?? null,
+      log: (line) => {
+        log.info(line);
+        if (applied) return;
+        // Its first line says what was applied; from there on the cluster is waited for.
+        applied = true;
+        const path = app.healthCheckPath;
+        log.stage('health', port === null ? `Waiting ${WORKER_STABILITY_MS / 1000}s to confirm the worker stays up` : path === null ? `Waiting for the app to accept connections on port ${port}` : `Health check: GET ${path} on port ${port}`);
+      },
+      signal,
+    });
+
+    // ----------------------------------------------------------- switch
+    // The new version serves from here on, so nothing below may fail the deployment: no abort check, and no error that leaves.
+    stores.deployments.setContainers(queued.id, [kubeName(app)], port);
+    log.stage('switch', 'Switching traffic to the new deployment');
+    stores.applications.setActiveDeployment(app.id, queued.id);
+    try {
+      await proxy.requestSync(app.serverId);
+      if (stores.domains.listForApplication(app.id).length > 0) log.info('✓ Traffic switched to the new deployment');
+    } catch (error) {
+      // The Service the routes lead to keeps its name, and the reconciler syncs again.
+      log.error(`Routing warning: ${errorMessage(error)}`);
+    }
+    stores.deployments.finish(queued.id, 'succeeded');
+    this.setAppStatus(app.id, 'running');
+    this.emitDeployment(queued.id);
+    this.ctx.notifier.deploymentFinished(queued.id);
+    if (app.parentApplicationId !== null) void this.ctx.previews.commentDeployed(app.id, queued.id).catch(() => undefined);
+    if (previous !== undefined) log.stage('drain', 'Nothing to retire: the cluster stopped the previous pods as the new ones became ready');
+    log.info(`✓ Deployed in ${Math.round((Date.now() - Date.parse(stores.deployments.get(queued.id)!.startedAt!)) / 1000)}s`);
+    try {
+      // Each deployment has its environment in a Secret of its own; the one that runs and the one before it keep theirs.
+      await kube.workloads.pruneSecrets(app, [queued.id, ...(previous === undefined ? [] : [previous.id])]);
+      await this.pruneHistory(app);
+    } catch (error) {
+      log.error(`Cleanup warning: ${errorMessage(error)}`);
+    }
+  }
+
+  /** FETCH for image sources. A private image pulls with the team's login for its registry, when one is stored. */
+  private async pullSource(app: ApplicationRecord, docker: DockerClient, log: LogWriter, signal: AbortSignal): Promise<void> {
+    const registry = this.ctx.stores.registries.forImage(app.teamId, app.image!);
+    log.stage('fetch', `Pulling ${app.image}${registry === undefined ? '' : ` (signed in to ${registry.serverAddress} as ${registry.username})`}`);
+    if (registry !== undefined) log.mask([registry.password]);
+    try {
+      await docker.pullImage(app.image!, (line) => log.write(line, 'stdout'), registry === undefined ? undefined : registryAuthHeader(registry), signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new AppError('bad_request', `Could not pull ${app.image}: ${errorMessage(error)}`, { params: { reason: 'pull_failed' } });
+    }
+  }
+
+  /** What a deployment runs with, wherever it runs: the environment, the port (`exposed` is the one the image names) and the command that overrides the image's. */
+  private runtime(app: ApplicationRecord, queued: DeploymentRecord, plan: DeployPlan | null, exposed: number | undefined, log: LogWriter): { env: Record<string, string>; port: number | null; command: string | null } {
+    const { stores } = this.ctx;
+    const resolved = resolveAppEnv(stores, app);
+    log.mask(resolved.secrets);
+    const userPort = resolved.env.PORT === undefined ? null : Number(resolved.env.PORT);
+    const port =
+      app.kind === 'worker'
+        ? null
+        : (app.port ?? (userPort !== null && Number.isInteger(userPort) ? userPort : null) ?? plan?.defaultPort ?? exposed ?? DEFAULT_APP_PORT);
+    const primaryDomain = stores.domains.listForApplication(app.id).find((domain) => !domain.isGenerated) ?? stores.domains.listForApplication(app.id)[0];
+    const env = withPlatformEnv(resolved.env, {
+      ...(port === null ? {} : { PORT: String(port) }),
+      HOST: '0.0.0.0',
+      // The instance time zone, unless the app sets its own TZ. Running containers keep theirs until the next deploy.
+      TZ: stores.settings.timezone(),
+      PLOY_APP: app.slug,
+      PLOY_DEPLOYMENT_ID: queued.id,
+      ...(primaryDomain === undefined ? {} : { PLOY_PUBLIC_URL: `${primaryDomain.https ? 'https' : 'http'}://${primaryDomain.host}` }),
+      ...(stores.deployments.get(queued.id)?.commitSha ? { PLOY_GIT_COMMIT_SHA: stores.deployments.get(queued.id)!.commitSha! } : {}),
+    });
+    return { env, port, command: app.startCommand !== null && (plan === null || plan.mode === 'dockerfile') ? app.startCommand : null };
+  }
+
+  private async buildFromSource(
+    app: ApplicationRecord,
+    deployment: DeploymentRecord,
+    /** The Docker of the application's server; null for a cluster, which has none and always gets a builder. */
+    docker: DockerClient | null,
+    log: LogWriter,
+    workDir: string,
+    scratchDir: string,
+    signal: AbortSignal,
+  ): Promise<{ image: string; plan: DeployPlan; built: ImageInspect | null }> {
     const { stores, config } = this.ctx;
     // An archive pinned on the deployment is what gets built, whatever the application's source: an upload
     // application's own archive, or a repository's sources as TorexAi edited them.
@@ -552,7 +725,7 @@ export class Deployer {
     const builder = await builderFor(this.ctx, app, log);
     const { plan, durationMs } = await runBuild({
       settings: settingsOf(app),
-      dockerHost: (builder ?? docker).dockerHost,
+      dockerHost: (builder ?? docker)!.dockerHost,
       contextDir,
       scratchDir,
       imageTag: image,
@@ -574,9 +747,17 @@ export class Deployer {
       onOutput: (line) => log.write(line, 'stdout'),
     });
     log.info(`✓ Built in ${(durationMs / 1000).toFixed(1)}s`);
-    if (builder !== null) await moveImage(this.ctx, { image, from: builder, to: docker, serverId: app.serverId, log, signal });
+    const cluster = this.clusterOf(app);
+    if (cluster !== undefined && builder !== null) {
+      // What the cluster has to know of the image is read before it leaves the builder.
+      const built = await builder.inspectImage(image);
+      const reference = await deliverImage(this.ctx, { image, from: builder, cluster, log, signal });
+      stores.deployments.setImage(deployment.id, reference, durationMs);
+      return { image: reference, plan, built };
+    }
+    if (builder !== null && docker !== null) await moveImage(this.ctx, { image, from: builder, to: docker, serverId: app.serverId, log, signal });
     stores.deployments.setImage(deployment.id, image, durationMs);
-    return { image, plan };
+    return { image, plan, built: null };
   }
 
   /** FETCH for repository sources: a shallow checkout of the branch head or the pushed commit. */
@@ -690,7 +871,7 @@ export class Deployer {
 
   /** Image retention and history pruning after a successful deployment. */
   private async afterSuccess(app: ApplicationRecord, docker: DockerClient): Promise<void> {
-    const { stores, config } = this.ctx;
+    const { stores } = this.ctx;
     const keep = stores.settings.platform().imageRetention;
     const current = stores.applications.get(app.id);
     let kept = 0;
@@ -704,19 +885,34 @@ export class Deployer {
       }
       stores.deployments.markImageRemoved(deployment.id);
     }
+    await this.pruneHistory(app);
+  }
+
+  private async pruneHistory(app: ApplicationRecord): Promise<void> {
+    const { stores, config } = this.ctx;
+    const current = stores.applications.get(app.id);
     const pruned = stores.deployments.pruneHistory(app.id, HISTORY_LIMIT, current?.activeDeploymentId ? [current.activeDeploymentId] : []);
     for (const id of pruned) await removeLog(logPath(config.dataDir, 'deployments', id));
   }
 
   // ------------------------------------------------------- app operations
 
-  /** Stop serving: containers are stopped (kept for a fast start) and the proxy shows the unavailable page. */
+  /** Stop serving: containers are stopped (kept for a fast start) and the proxy shows the unavailable page. On a cluster the pods go, and the Deployment stays at zero. */
   async stop(app: ApplicationRecord): Promise<void> {
+    const cluster = this.clusterOf(app);
+    if (cluster !== undefined) await this.cancelledEnded(app.id);
     if (this.running.has(app.id)) throw new AppError('deployment_in_progress', 'A deployment is in progress');
     if (app.kind === 'compose') {
       this.setAppStatus(app.id, 'stopped');
       await this.ctx.proxy.requestSync(app.serverId).catch(() => undefined);
       await this.ctx.compose.stop(app);
+      return;
+    }
+    if (cluster !== undefined) {
+      requireReady(cluster);
+      this.setAppStatus(app.id, 'stopped');
+      await this.ctx.proxy.requestSync(app.serverId).catch(() => undefined);
+      await this.ctx.kube.workloads.scale(app, 0);
       return;
     }
     const docker = await this.ctx.connections.docker(app.serverId);
@@ -738,6 +934,15 @@ export class Deployer {
     const active = app.activeDeploymentId === null ? undefined : this.ctx.stores.deployments.get(app.activeDeploymentId);
     if (active === undefined || active.imageTag === null) {
       return this.enqueue({ app, trigger: 'manual', createdBy: userId });
+    }
+    const cluster = this.clusterOf(app);
+    if (cluster !== undefined) {
+      requireReady(cluster);
+      // Scaled before it is called running: a cluster that does not answer leaves it stopped.
+      if (!(await this.ctx.kube.workloads.scale(app, app.replicas))) return this.enqueue({ app, trigger: 'restart', createdBy: userId, imageTag: active.imageTag, sourceDeploymentId: active.id });
+      this.setAppStatus(app.id, 'running');
+      await this.ctx.proxy.requestSync(app.serverId);
+      return null;
     }
     const docker = await this.ctx.connections.docker(app.serverId);
     const missing = (await Promise.all(active.containers.map((name) => docker.inspectContainer(name)))).some((inspect) => inspect === null);
@@ -789,13 +994,12 @@ export class Deployer {
   async deleteDeployment(app: ApplicationRecord, deployment: DeploymentRecord): Promise<{ imageRemoved: boolean }> {
     if (!isTerminalDeployment(deployment.status)) throw new AppError('deployment_in_progress', 'A deployment that is still running cannot be deleted');
     if (app.activeDeploymentId === deployment.id) throw new AppError('conflict', 'The active deployment cannot be deleted');
-    const docker = await this.ctx.connections.docker(app.serverId);
-    return this.removeDeployment(app, deployment, docker);
+    return this.removeDeployment(app, deployment, this.clusterOf(app) === undefined ? await this.ctx.connections.docker(app.serverId) : null);
   }
 
   /** Delete every deployment the clean-up plan lists; the active and the newest stay. */
   async cleanupHistory(app: ApplicationRecord): Promise<{ removed: number; imagesRemoved: number }> {
-    const docker = await this.ctx.connections.docker(app.serverId);
+    const docker = this.clusterOf(app) === undefined ? await this.ctx.connections.docker(app.serverId) : null;
     let removed = 0;
     let imagesRemoved = 0;
     for (const deployment of this.cleanupPlan(app).removable) {
@@ -806,14 +1010,17 @@ export class Deployer {
     return { removed, imagesRemoved };
   }
 
-  private async removeDeployment(app: ApplicationRecord, deployment: DeploymentRecord, docker: DockerClient): Promise<{ imageRemoved: boolean }> {
+  /** `docker` is null on a cluster, where a deployment leaves only its record and log: the pods are the application's, and registry tags stay. */
+  private async removeDeployment(app: ApplicationRecord, deployment: DeploymentRecord, docker: DockerClient | null): Promise<{ imageRemoved: boolean }> {
     const { stores, config } = this.ctx;
-    // Containers of a deployment that is not active no longer serve; leftovers of a failed attempt go too.
-    for (const name of deployment.containers) await docker.removeContainer(name, { force: true }).catch(() => undefined);
     let imageRemoved = false;
-    // Only images this instance built are its to remove, and only when no other deployment (a rollback, say) still uses them.
-    if (deployment.imageTag !== null && !deployment.imageRemoved && deployment.imageTag.startsWith(`${imageRepository(app)}:`) && !stores.deployments.imageInUse(app.id, deployment.imageTag, deployment.id)) {
-      imageRemoved = await docker.removeImage(deployment.imageTag).catch(() => false);
+    if (docker !== null) {
+      // Containers of a deployment that is not active no longer serve; leftovers of a failed attempt go too.
+      for (const name of deployment.containers) await docker.removeContainer(name, { force: true }).catch(() => undefined);
+      // Only images this instance built are its to remove, and only when no other deployment (a rollback, say) still uses them.
+      if (deployment.imageTag !== null && !deployment.imageRemoved && deployment.imageTag.startsWith(`${imageRepository(app)}:`) && !stores.deployments.imageInUse(app.id, deployment.imageTag, deployment.id)) {
+        imageRemoved = await docker.removeImage(deployment.imageTag).catch(() => false);
+      }
     }
     await removeLog(logPath(config.dataDir, 'deployments', deployment.id));
     stores.deployments.delete(deployment.id);
@@ -830,6 +1037,18 @@ export class Deployer {
     }
     if (app.kind === 'compose') {
       await this.ctx.compose.destroy(app, removeVolumes);
+      return;
+    }
+    const cluster = this.clusterOf(app);
+    if (cluster !== undefined) {
+      try {
+        await this.cancelledEnded(app.id);
+        requireReady(cluster);
+        await this.ctx.kube.workloads.remove(app);
+      } catch (error) {
+        // What stays on a cluster that does not answer has no row any more: the reconciler removes it once the cluster is back.
+        this.ctx.logger.warn('Could not clean up application workloads', { applicationId: app.id, error: errorMessage(error) });
+      }
       return;
     }
     try {

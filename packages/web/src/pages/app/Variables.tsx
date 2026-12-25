@@ -37,6 +37,8 @@ export function EnvironmentTab() {
 
   const linkedIds = new Set((links.data ?? []).map((item) => item.serviceId));
   const candidates = (project.data?.services ?? []).filter((service) => service.serverId === app.serverId && !linkedIds.has(service.id));
+  // No service runs on a cluster, so there is nothing to link: the card says how to reach a database by hand.
+  const cluster = app.serverKind === 'kubernetes';
 
   return (
     <>
@@ -49,22 +51,24 @@ export function EnvironmentTab() {
       </Card>
       <Card
         title={m.variables.links}
-        description={m.variables.linksHint}
+        description={cluster ? m.kube.app.links : m.variables.linksHint}
         actions={
-          <Button
-            icon={<Link2 />}
-            disabled={candidates.length === 0}
-            title={candidates.length === 0 ? m.variables.noServices : undefined}
-            onClick={() => {
-              setServiceId(candidates[0]?.id ?? '');
-              setLinking(true);
-            }}
-          >
-            {m.variables.link}
-          </Button>
+          cluster ? undefined : (
+            <Button
+              icon={<Link2 />}
+              disabled={candidates.length === 0}
+              title={candidates.length === 0 ? m.variables.noServices : undefined}
+              onClick={() => {
+                setServiceId(candidates[0]?.id ?? '');
+                setLinking(true);
+              }}
+            >
+              {m.variables.link}
+            </Button>
+          )
         }
       >
-        {(links.data ?? []).length > 0 ? (
+        {cluster ? undefined : (links.data ?? []).length > 0 ? (
           <div className="list">
             {links.data!.map((item) => (
               <div key={item.id} className="list__row">

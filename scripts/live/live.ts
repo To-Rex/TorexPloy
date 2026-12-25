@@ -9,34 +9,14 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { WebSocket } from 'ws';
 import { concatZip, createZip, type ApplicationDto, type BackupDto, type DbRunResultDto, type DeploymentDto, type HostMetricPoint, type ServerDto, type ServiceCredentialsDto, type ServiceDto, type VolumeBackupDto, type VolumeDto } from '../../packages/shared/src/index.ts';
 import { S3Client } from '../../packages/server/src/lib/s3.ts';
-import { api, CONTROL, docker, PANEL, session, step, until } from './panel.ts';
+import { api, CONTROL, create, deployed, docker, loggedErrors, logOf, PANEL, session, step, terminal, until, uploadNode } from './panel.ts';
 
 const SERVERS = Number(process.env.LIVE_SERVERS ?? 3);
 const UPLOAD_MB = Number(process.env.LIVE_UPLOAD_MB ?? 300);
 const DATA = '/var/lib/torexploy';
 const PASSWORD = randomBytes(18).toString('base64url');
-
-async function deployed(app: ApplicationDto, deploymentId: string): Promise<DeploymentDto> {
-  return until(`the deployment of ${app.name}`, 420, async () => {
-    const deployment = await api<DeploymentDto>('GET', `/api/deployments/${deploymentId}`);
-    if (deployment.status === 'failed' || deployment.status === 'cancelled') {
-      console.error(`Deployment of ${app.name} ${deployment.status}: ${deployment.errorMessage}\n${(await logOf(deployment)).split('\n').slice(-60).join('\n')}`);
-      process.exit(1);
-    }
-    return deployment.status === 'succeeded' && deployment;
-  });
-}
-
-async function logOf(deployment: DeploymentDto): Promise<string> {
-  return (await fetch(`${session.panel}/api/deployments/${deployment.id}/log.txt`, { headers: { cookie: session.cookie } })).text();
-}
-
-/** An image starts deploying as it is created; an upload waits for its archive (`deploymentId` null). */
-const create = (project: string, input: Record<string, unknown>) => api<{ application: ApplicationDto; deploymentId: string | null }>('POST', `/api/projects/${project}/applications`, { kind: 'web', ...input });
 
 async function imageApp(project: string, server: ServerDto, name: string): Promise<ApplicationDto> {
   const { application: app, deploymentId } = await create(project, { name, serverId: server.id, source: { type: 'image', image: 'nginx:1.27-alpine' }, port: 80 });
@@ -48,41 +28,6 @@ async function imageApp(project: string, server: ServerDto, name: string): Promi
 /** What a visitor gets from the proxy of a server; `machine` is the container that plays the server, or null for this host. */
 const visit = (host: string, machine: string | null): string =>
   machine === null ? execFileSync('curl', ['-fsS', '--max-time', '10', '-H', `Host: ${host}`, 'http://127.0.0.1/'], { encoding: 'utf8' }) : docker('exec', machine, 'wget', '-qO-', '-T', '10', '--header', `Host: ${host}`, 'http://127.0.0.1/');
-
-/** Type into a real terminal and give back everything it printed. */
-async function terminal(app: ApplicationDto, input: string[], done: RegExp): Promise<{ output: string; exit: number | null }> {
-  const socket = new WebSocket(`${PANEL.replace('http', 'ws')}/api/applications/${app.id}/terminal?cols=100&rows=40&shell=sh`, { headers: { cookie: session.cookie, origin: PANEL } });
-  let output = '';
-  let ready = false;
-  let exit: number | null | undefined;
-  let failure = '';
-  socket.on('error', (error: Error) => (failure = error.message));
-  socket.on('message', (data: Buffer, binary: boolean) => {
-    if (binary) output += data.toString('utf8');
-    else {
-      const message = JSON.parse(data.toString('utf8')) as { type: string; code?: number | string; message?: string };
-      if (message.type === 'ready') ready = true;
-      if (message.type === 'exit') exit = message.code as number;
-      if (message.type === 'error') failure = `${message.code} ${message.message}`;
-    }
-  });
-  try {
-    await until('the terminal to open', 20, () => (failure ? Promise.reject(new Error(failure)) : ready));
-    for (const line of input) socket.send(Buffer.from(line));
-    await until(`${done} in the terminal`, 20, () => done.test(output));
-    socket.send(JSON.stringify({ type: 'resize', cols: 132, rows: 50 }));
-    await sleep(500);
-    socket.send(Buffer.from('stty size\n'));
-    await until('the new size in the terminal', 20, () => /50 132/.test(output));
-    socket.send(Buffer.from('exit 7\n'));
-    await until('the shell to end', 20, () => exit !== undefined);
-  } catch (error) {
-    throw new Error(`${String(error)}\nTerminal output so far: ${JSON.stringify(output.slice(-600))}`);
-  } finally {
-    socket.terminate();
-  }
-  return { output, exit: exit ?? null };
-}
 
 /** Of the panel itself: process 1 in the container is only the init that started it. */
 const peakMemoryMb = (): number => Math.round(Number(/VmHWM:\s+(\d+) kB/.exec(docker('exec', CONTROL, 'sh', '-c', 'cat /proc/$(pgrep -o node)/status'))![1]) / 1024);
@@ -113,19 +58,6 @@ await step('a terminal opens over WebSocket, resizes and reports the exit code',
   const { exit } = await terminal(web, ['echo live-$((40 + 2))\n'], /live-42/);
   assert.equal(exit, 7);
 });
-
-/** Upload a Node application that answers `<word> v24…`; `build` is its build script, when it has one. */
-async function uploadNode(app: ApplicationDto, word = 'built', build?: string): Promise<DeploymentDto> {
-  const text = (value: string): Uint8Array => new TextEncoder().encode(value);
-  const archive = concatZip(
-    await createZip([
-      { path: 'package.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', private: true, scripts: { ...(build === undefined ? {} : { build }), start: 'node server.js' } })) },
-      { path: 'package-lock.json', data: text(JSON.stringify({ name: 'live', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'live', version: '1.0.0' } } })) },
-      { path: 'server.js', data: text(`require('http').createServer((_q, r) => r.end('${word} ' + process.version)).listen(process.env.PORT || 3000, '0.0.0.0');`) },
-    ]),
-  );
-  return (await api<{ deployment: DeploymentDto }>('POST', `/api/applications/${app.id}/upload?name=live.zip`, undefined, archive)).deployment;
-}
 
 /** A Node application from an uploaded archive, on `server`. */
 async function nodeApp(name: string, server: ServerDto, buildType = 'torex'): Promise<ApplicationDto> {
@@ -343,7 +275,11 @@ const analytics = await Promise.all(
       const [file] = execFileSync('sudo', ['sh', '-c', `ls ${DATA}/backups/${service.id}/*.zip`], { encoding: 'utf8' }).trim().split('\n');
       execFileSync('sudo', ['cp', file!, `${file}.whole`]);
       execFileSync('sudo', ['sh', '-c', `printf damaged | dd of=${file} bs=1 seek=$(($(stat -c %s ${file}) / 2)) conv=notrunc status=none`]);
-      await assert.rejects(restore(backup), /Restore failed/);
+      await assert.rejects(restore(backup), /Restore failed/).catch((error: unknown) => {
+        // Where the damage fell, for the day it is not noticed.
+        console.error(execFileSync('sudo', ['unzip', '-lv', `${file}.whole`], { encoding: 'utf8' }));
+        throw error;
+      });
       assert.equal(state(), changed);
       execFileSync('sudo', ['mv', `${file}.whole`, file!]);
       assert.equal(docker('exec', container, 'sh', '-c', 'ls -A /var/lib/clickhouse/backups'), '', 'no copy is left on the volume');
@@ -671,7 +607,6 @@ if (machines.length > 1) {
 }
 
 await step('nothing was logged as an error', async () => {
-  const lines = docker('logs', CONTROL).split('\n').filter((line) => /"level":"error"|\bERROR\b|\bunhandled/i.test(line));
-  assert.deepEqual(lines, []);
+  assert.deepEqual(loggedErrors(), []);
 });
 console.log('The live test passed.');

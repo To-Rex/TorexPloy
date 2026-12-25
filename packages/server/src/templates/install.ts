@@ -7,6 +7,7 @@ import type { InstallTemplateInput } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { canGenerateDomain, generateDomain } from '../domains/generate.ts';
 import { appVolume } from '../docker/naming.ts';
+import { refusal } from '../kube/pods.ts';
 import { generateToken } from '../lib/crypto.ts';
 import { AppError } from '../lib/errors.ts';
 import type { ApplicationRecord, DeploymentRecord, ProjectRecord, ServiceRecord, UserRecord } from '../store/index.ts';
@@ -24,6 +25,7 @@ export function installTemplate(ctx: Context, project: ProjectRecord, user: User
   if (template === undefined) throw new AppError('not_found', 'Unknown template', { params: { resource: 'template' } });
   const server = stores.servers.getForTeam(project.teamId, input.serverId);
   if (server === undefined) throw new AppError('validation_failed', 'Unknown server', { issues: [{ path: 'serverId', code: 'custom', message: 'Unknown server' }] });
+  if (server.kind === 'kubernetes') throw refusal('serverId', 'Templates run on Docker servers only');
   if (input.domain !== undefined && stores.domains.findByHost(input.domain) !== undefined) {
     throw new AppError('domain_taken', 'This domain is already in use', { params: { host: input.domain } });
   }

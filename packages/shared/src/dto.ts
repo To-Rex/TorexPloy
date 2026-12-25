@@ -6,6 +6,7 @@
  * are booleans, and related data the UI always needs is embedded so a page
  * renders from one request.
  */
+import type { KubeIssue } from './kube.ts';
 import type { TokenAccess, TokenKind } from './mcp.ts';
 import type {
   AppKind,
@@ -295,6 +296,47 @@ export interface AuditEntryDto {
 // Infrastructure
 // ---------------------------------------------------------------------------
 
+/** One machine of a cluster. */
+export interface KubeNodeDto {
+  name: string;
+  ready: boolean;
+  controlPlane: boolean;
+  /** In Go's words: `amd64`, `arm64`. */
+  arch: string;
+  cpus: number;
+  memoryBytes: number;
+  address: string | null;
+  version: string;
+}
+
+/** What a server of kind `kubernetes` is and has. The kubeconfig itself never leaves the panel. */
+export interface KubeClusterDto {
+  /** Version of the API server. Null until the cluster has answered once: until then `nodes` is empty and `metrics` and `storage` say nothing. */
+  version: string | null;
+  /** `k3s`: the panel installed it on a machine over SSH; null: a cluster added by its kubeconfig. */
+  install: 'k3s' | null;
+  nodes: KubeNodeDto[];
+  /** What the load balancer of the proxy reports: an IP or a hostname. */
+  address: string | null;
+  /** The public address set by hand, when the cluster reports a private one or none. */
+  manualAddress: string | null;
+  /** Why domains cannot be served yet. */
+  issue: KubeIssue | null;
+  /** `kube_ports_taken`: `namespace/name` of the Service that holds ports 80 and 443. */
+  issueDetail: string | null;
+  /** The metrics API is served: without it there are no charts and no autoscaling. */
+  metrics: boolean;
+  /** Where the proxy keeps its certificates: on a volume, on a volume tied to one node, or nowhere that outlives its pod. */
+  storage: 'volume' | 'node' | 'none';
+  /** When the stored credentials end. */
+  expiresAt: string | null;
+  /** Where images built from source are pushed: a connected registry and the repository inside it. */
+  registryId: string | null;
+  registryRepository: string | null;
+  /** Whether applications can be built from source for this cluster, and if not, what is missing: a registry, or a node of the build server's architecture. */
+  builds: 'ok' | 'registry_missing' | 'arch_mismatch';
+}
+
 export interface ServerDto {
   id: string;
   name: string;
@@ -311,6 +353,8 @@ export interface ServerDto {
   publicKey: string | null;
   hostKeyFingerprint: string | null;
   docker: { version: string; os: string; arch: string; cpus: number; memoryBytes: number } | null;
+  /** The cluster (kind `kubernetes`); null for every other kind. */
+  kubernetes: KubeClusterDto | null;
   proxy: { running: boolean; version: string | null } | null;
   /** The server that builds images for this one; null when it builds them itself. */
   buildServerId: string | null;
@@ -518,6 +562,8 @@ export interface ApplicationDto {
   projectId: string;
   serverId: string;
   serverName: string;
+  /** What the application runs on: a cluster offers autoscaling and has no volumes, schedules or links. */
+  serverKind: ServerKind;
   name: string;
   slug: string;
   description: string | null;
@@ -540,6 +586,8 @@ export interface ApplicationDto {
   systemPackages: string | null;
   port: number | null;
   replicas: number;
+  /** On a cluster: replicas grow with the load up to this many (`replicas` is the fewest); null keeps them fixed. */
+  autoscaleMax: number | null;
   cpuLimit: number | null;
   memoryLimitMb: number | null;
   healthCheckPath: string | null;
@@ -548,7 +596,7 @@ export interface ApplicationDto {
   autoDeploy: boolean;
   /** Primary public URL, if any domain is attached. */
   url: string | null;
-  /** Address other apps in the same project reach this one at (`http://<slug>:<port>`), once it has run. */
+  /** Address other apps in the same project reach this one at (`http://<slug>:<port>`; on a cluster the name of its Service), once it has run. */
   internalUrl: string | null;
   /** The one-click template this app was installed from, if any. */
   templateId: string | null;
@@ -718,10 +766,12 @@ export interface ComposeDto {
   hostAccessNeeded: string[];
 }
 
-/** One running replica of an application's active deployment, as Docker reports it. */
+/** One running replica of an application's active deployment, as Docker reports it (on a cluster: a pod, in Docker's words). */
 export interface ContainerDto {
   replica: number;
   name: string;
+  /** The machine of the cluster the replica runs on; null on a Docker server and for a pod that has no place yet. */
+  node: string | null;
   /** Compose service the container belongs to; null for ordinary apps. */
   service: string | null;
   /** Docker state (`running`, `restarting`, `exited`, …), or `missing` when the container is gone. */
@@ -751,7 +801,8 @@ export interface DomainDto {
   /** Redirect-only domain target origin. */
   redirectTo: string | null;
   isGenerated: boolean;
-  dns: { status: DnsStatus; records: string[]; expected: string | null; checkedAt: string | null };
+  /** `record`: the kind of record that points the name at `expected`: `CNAME` when a cluster is reached by a hostname, else `A`. */
+  dns: { status: DnsStatus; records: string[]; expected: string | null; record: 'A' | 'CNAME'; checkedAt: string | null };
   tls: { status: TlsStatus; issuer: string | null; expiresAt: string | null; message: string | null };
   createdAt: string;
 }

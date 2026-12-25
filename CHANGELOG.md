@@ -4,6 +4,19 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.21.0] - 2026-12-25
+
+### Qoʻshildi
+- **Kubernetes: ilovalarni klasterda ham ishga tushirish mumkin.** “Server qoʻshish”da endi ikki tanlov bor: Docker server (avvalgidek, tavsiya etiladi) yoki Kubernetes. Qolgan sahifalar oʻzgarmaydi: ilova yaratishda qayerda ishlashini tanlaysiz.
+  - Tayyor klaster `kubeconfig`ni joylashtirish bilan ulanadi. Klaster yoʻq boʻlsa, panel boʻsh mashinaga SSH orqali k3s’ni oʻzi oʻrnatadi va keyin boshqa mashinalarni shu klasterga qoʻshadi.
+  - Klasterda ishlaydi: git, image yoki yuklangan koddan joylashtirish, domen va HTTPS, oʻzgaruvchilar, loglar, terminal, monitoring, rollback, bir necha mashinaga yoyilgan replikalar va yuklamaga qarab replikalarni koʻpaytirish.
+  - Docker serverda qoladi: bazalar va fayl ombori, Docker Compose, shablonlar, disklar va ularning zaxirasi, cron vazifalar, zaxira server. Bularni klasterda yaratmoqchi boʻlsangiz, panel sababini aytadi.
+  - Koddan yigʻiladigan ilovaga registr kerak: image Docker serverda yigʻilib, registrga yuboriladi va klaster uni oʻsha yerdan oladi. Tayyor image’dan joylashtirishga registr shart emas.
+  - Bitta klasterni bitta panel boshqaradi. Boshqa panel ulagan klasterga panel oʻzicha tegmaydi, uni “Egallash” tugmasi bilan ochiq oʻtkazasiz.
+
+### Tuzatildi
+- **Parolli registrdan image olish ayrim login va parollarda ishlamasdi.** Login Docker’ga u oʻqiy olmaydigan koʻrinishda yuborilardi: login va parol uzunligiga qarab Docker uni tashlab yuborib, registrga loginsiz murojaat qilardi va xususiy image “ruxsat yoʻq” xatosi bilan olinmasdi. Endi har qanday login va parol bilan ishlaydi.
+
 ## [0.20.0] - 2026-12-24
 
 ### Qoʻshildi

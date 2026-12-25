@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { ApplicationDto, DeploymentDto, ServerDto } from '../../packages/shared/src/index.ts';
-import { api, CONTROL, docker, step, until } from './panel.ts';
+import { api, CONTROL, docker, loggedErrors, step, until } from './panel.ts';
 
 const run = promisify(execFile);
 const SERVERS = Number(process.env.FLEET_SERVERS ?? 20);
@@ -165,7 +165,6 @@ await step('the panel restarts and has all of them back, with nothing on them to
 });
 
 await step('nothing was logged as an error', async () => {
-  const lines = docker('logs', CONTROL).split('\n').filter((line) => /"level":"error"|\bERROR\b|\bunhandled/i.test(line));
-  assert.deepEqual(lines, []);
+  assert.deepEqual(loggedErrors(), []);
 });
 console.log('The fleet test passed.');

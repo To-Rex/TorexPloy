@@ -16,6 +16,7 @@
  */
 import { z, type ZodType } from 'zod';
 import {
+  addKubeNodeSchema,
   createApiTokenSchema,
   createApplicationSchema,
   createBucketSchema,
@@ -24,6 +25,8 @@ import {
   createDomainSchema,
   createFolderSchema,
   createGitProviderSchema,
+  createK3sServerSchema,
+  createKubeServerSchema,
   createLinkSchema,
   createNotificationChannelSchema,
   createProjectSchema,
@@ -151,7 +154,7 @@ add('POST', '/api/projects/:id/applications', 'developer', 'Create an applicatio
   undo: { kind: 'delete', path: '/api/applications/{id}', query: { removeData: 'true' } },
 });
 add('GET', '/api/applications/:id', 'viewer', 'One application: source, build and runtime settings, status, active deployment');
-add('PATCH', '/api/applications/:id', 'developer', 'Change an application: source, branch, build type and commands, port, replicas, limits, health check, auto deploy, previews', {
+add('PATCH', '/api/applications/:id', 'developer', 'Change an application: source, branch, build type and commands, port, replicas, limits, health check, auto deploy, previews; on a Kubernetes cluster also autoscaleMax (more replicas under load, up to that many)', {
   body: updateApplicationSchema,
   note: 'Most settings take effect with the next deployment.',
   undo: { kind: 'restore' },
@@ -228,7 +231,7 @@ add('POST', '/api/applications/:id/cron/:cronId/cancel', 'developer', 'Stop the 
 add('GET', '/api/applications/:id/cron/:cronId/runs', 'viewer', 'Past runs of a scheduled job with status and exit code');
 
 area = 'compose';
-add('POST', '/api/projects/:id/composes', 'developer', 'Create a Docker Compose stack from a repository or a pasted file', { body: createComposeSchema, undo: { kind: 'delete', path: '/api/applications/{id}', query: { removeData: 'true' } } });
+add('POST', '/api/projects/:id/composes', 'developer', 'Create a Docker Compose stack from a repository or a pasted file (on a Docker server, not a cluster)', { body: createComposeSchema, undo: { kind: 'delete', path: '/api/applications/{id}', query: { removeData: 'true' } } });
 add('GET', '/api/applications/:id/compose', 'viewer', 'The compose file of a stack and its services');
 add('PUT', '/api/applications/:id/compose', 'developer', 'Replace the stored compose file (or its path in the repository)', {
   body: updateComposeSchema,
@@ -247,7 +250,7 @@ add('DELETE', '/api/applications/:id/previews/:previewId', 'developer', 'Remove 
 
 area = 'services';
 add('GET', '/api/catalog/services', 'viewer', 'Kinds of service that can be created (postgres, mysql, redis, mongo…) with their versions');
-add('POST', '/api/projects/:id/services', 'developer', 'Create a database or another service in a project', { body: createServiceSchema, undo: { kind: 'delete', path: '/api/services/{id}', query: { removeData: 'true' } } });
+add('POST', '/api/projects/:id/services', 'developer', 'Create a database or another service in a project (on a Docker server, not a cluster)', { body: createServiceSchema, undo: { kind: 'delete', path: '/api/services/{id}', query: { removeData: 'true' } } });
 add('GET', '/api/services/:id', 'viewer', 'One service: type, version, status, limits, and how its live copy is doing (`liveCopyState`)');
 add('PATCH', '/api/services/:id', 'developer', 'Change a service: name, limits, public port, backup schedule, and for PostgreSQL `liveCopy`: a second copy that follows it on the standby server of its server', { body: updateServiceSchema, undo: { kind: 'restore' } });
 add('DELETE', '/api/services/:id', 'admin', 'Delete a service', { queryNote: removeData });
@@ -297,16 +300,27 @@ add('DELETE', '/api/services/:id/storage/keys/:keyId', 'admin', 'Revoke an acces
 add('POST', '/api/services/:id/storage/backup-destination', 'admin', 'Register this file store as a backup destination for databases and volumes');
 
 area = 'servers';
-add('GET', '/api/servers', 'viewer', 'Servers: the local host and SSH servers, with status and resources');
+add('GET', '/api/servers', 'viewer', 'Servers: the local host, SSH servers and Kubernetes clusters (kind "kubernetes"), with status and resources');
 add('POST', '/api/servers', 'admin', 'Add a server reached over SSH', { body: createServerSchema, undo: { kind: 'delete', path: '/api/servers/{id}' } });
-add('GET', '/api/servers/:id', 'viewer', 'One server: address, Docker version, CPU, memory, disk');
-add('PATCH', '/api/servers/:id', 'admin', 'Change a server: name, address, credentials', { body: updateServerSchema });
-add('DELETE', '/api/servers/:id', 'admin', 'Remove a server from the panel');
-add('POST', '/api/servers/:id/verify', 'admin', 'Connect to the server again and re-check Docker', { risk: 'safe' });
+add('POST', '/api/servers/kubernetes', 'admin', 'Add a Kubernetes cluster by its kubeconfig. A cluster runs web and worker applications only; databases, Compose, volumes and cron jobs stay on Docker servers', {
+  body: createKubeServerSchema,
+  undo: { kind: 'delete', path: '/api/servers/{id}' },
+});
+add('POST', '/api/servers/k3s', 'admin', 'Add a machine reached over SSH as a Kubernetes cluster of its own. With a password or a private key k3s is installed on it at once', { body: createK3sServerSchema, risk: 'danger' });
+add('GET', '/api/servers/:id', 'viewer', 'One server: address, Docker version, CPU, memory, disk; for a cluster its version, nodes, address and where its images go');
+add('PATCH', '/api/servers/:id', 'admin', 'Change a server: name, address, credentials. A cluster: its kubeconfig, public address, and the registry and repository images built from source are pushed to', {
+  body: updateServerSchema,
+});
+add('DELETE', '/api/servers/:id', 'admin', 'Remove a server from the panel. A cluster is emptied of what the platform put there; "cleaned": false when it could not be');
+add('POST', '/api/servers/:id/verify', 'admin', 'Connect to the server again and re-check Docker, or the cluster', { risk: 'safe' });
 add('POST', '/api/servers/:id/install-docker', 'admin', 'Install Docker on an SSH server', { risk: 'danger' });
+add('POST', '/api/servers/:id/install-k3s', 'admin', 'Install k3s on the machine of a cluster added with /api/servers/k3s (status reason "k3s_missing"); takes minutes', { risk: 'danger' });
+add('POST', '/api/servers/:id/take-over', 'admin', 'Take a cluster that carries the mark of another panel (status reason "kube_other_panel"). Applications that panel put there and this one does not know are removed', { risk: 'danger' });
+add('POST', '/api/servers/:id/nodes', 'admin', 'Join one more machine to a k3s cluster over SSH; the cluster needs its registry first', { body: addKubeNodeSchema, risk: 'danger' });
+add('DELETE', '/api/servers/:id/nodes/:name', 'admin', 'Take a node that no longer answers out of a k3s cluster');
 add('GET', '/api/servers/:id/metrics', 'viewer', 'CPU, memory, disk and load history of a server', { query: range, note: 'To show it to the person, use a ```chart block of type "metric".' });
-add('GET', '/api/servers/:id/docker', 'viewer', 'Docker disk usage on a server: images, containers, volumes, build cache');
-add('GET', '/api/servers/:id/containers', 'admin', 'Every container on a server with its state and owner');
+add('GET', '/api/servers/:id/docker', 'viewer', 'Docker disk usage on a server: images, containers, volumes, build cache (not for a cluster)');
+add('GET', '/api/servers/:id/containers', 'admin', 'Every container on a server with its state and owner (not for a cluster)');
 add('POST', '/api/servers/:id/containers/:containerId/start', 'admin', 'Start a container on a server (any container, not only the platform\'s)', { undo: { kind: 'call', method: 'POST', path: '/api/servers/:id/containers/:containerId/stop', label: 'Stop it again' } });
 add('POST', '/api/servers/:id/containers/:containerId/stop', 'admin', 'Stop a container on a server', { undo: { kind: 'call', method: 'POST', path: '/api/servers/:id/containers/:containerId/start', label: 'Start it again' } });
 add('POST', '/api/servers/:id/containers/:containerId/restart', 'admin', 'Restart a container on a server');

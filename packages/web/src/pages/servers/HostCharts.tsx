@@ -6,7 +6,8 @@ import { useI18n } from '../../i18n/index.tsx';
 import { useServerMetrics } from '../../lib/queries.ts';
 import { RangePicker } from '../app/Metrics.tsx';
 
-export function HostCharts({ serverId, actions }: { serverId: string; actions?: (picker: ReactNode) => ReactNode }) {
+/** `cluster`: a disk and a load are drawn only when there is a machine they were read from. */
+export function HostCharts({ serverId, actions, cluster = false }: { serverId: string; actions?: (picker: ReactNode) => ReactNode; cluster?: boolean }) {
   const { m, formatBytes, formatNumber } = useI18n();
   const [range, setRange] = useState<MetricRange>('1h');
   const metrics = useServerMetrics(serverId, range);
@@ -32,6 +33,7 @@ export function HostCharts({ serverId, actions }: { serverId: string; actions?: 
           format={(value) => formatBytes(value)}
           {...(latest === null ? {} : { max: latest.memTotal })}
         />
+        {(!cluster || (latest !== null && latest.diskTotal > 0)) && (
         <AreaChart
           title={m.metrics.disk}
           headline={latest === null ? undefined : `${formatBytes(latest.diskUsed)} / ${formatBytes(latest.diskTotal, 0)}`}
@@ -39,12 +41,15 @@ export function HostCharts({ serverId, actions }: { serverId: string; actions?: 
           format={(value) => formatBytes(value)}
           {...(latest === null ? {} : { max: latest.diskTotal })}
         />
+        )}
+        {(!cluster || points.some((point) => point.load1 > 0)) && (
         <AreaChart
           title={m.metrics.load}
           headline={latest === null ? undefined : formatNumber(latest.load1, { maximumFractionDigits: 2 })}
           series={[{ label: m.metrics.load, color: 'var(--bad)', values: points.map((point) => ({ t: point.t, v: point.load1 })) }]}
           format={(value) => formatNumber(value, { maximumFractionDigits: 2 })}
         />
+        )}
       </div>
     </>
   );

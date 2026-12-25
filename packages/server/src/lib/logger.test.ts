@@ -76,6 +76,22 @@ test('redacts case-insensitively and across separator styles', () => {
   assert.equal(redacted.harmless, 'visible');
 });
 
+test('what opens a cluster is redacted: the kubeconfig, the client key and certificate, tokens', () => {
+  const redacted = redact({
+    kubeconfig: 'apiVersion: v1',
+    access: { server: 'https://203.0.113.10:6443', clientKey: 'key', clientCert: 'cert', token: 'jwt' },
+    'client-key': 'key',
+    k3sToken: 'K10abc',
+    K3S_TOKEN: 'K10abc',
+  }) as Record<string, unknown>;
+
+  assert.equal(redacted.kubeconfig, '[redacted]');
+  assert.deepEqual(redacted.access, { server: 'https://203.0.113.10:6443', clientKey: '[redacted]', clientCert: '[redacted]', token: '[redacted]' });
+  assert.equal(redacted['client-key'], '[redacted]');
+  assert.equal(redacted.k3sToken, '[redacted]');
+  assert.equal(redacted.K3S_TOKEN, '[redacted]');
+});
+
 test('redaction survives circular references and deep nesting', () => {
   const circular: Record<string, unknown> = { name: 'root' };
   circular.self = circular;

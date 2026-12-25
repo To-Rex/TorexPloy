@@ -18,7 +18,7 @@ import type { Context } from '../context.ts';
 import { shellWords, splitCommand, type Word } from './risk.ts';
 
 export const HIDDEN = '[hidden]';
-const SECRET_FIELD = /pass(word|phrase)?$|secret|token$|^token|api[-_]?key|private[-_]?key|credential|authorization|^dsn$|connection(string|url|uri)|hookurl|^(access|secret)key$|^webhook(url)?$/i;
+const SECRET_FIELD = /pass(word|phrase)?$|secret|token$|^token|api[-_]?key|private[-_]?key|credential|authorization|^dsn$|connection(string|url|uri)|hookurl|^(access|secret)key$|^webhook(url)?$|kubeconfig/i;
 const NOT_SECRET_FIELD = /(id|at|hint|count|name|expires|public[-_]?key|fingerprint|kind|type|enabled)$/i;
 const SECRET_VARIABLE = /(SECRET|TOKEN|PASSW|PASS$|PWD|_KEY$|^KEY$|APIKEY|PRIVATE|CREDENTIAL|DSN|DATABASE_URL|_URL$|_URI$|AUTH|SALT|CERT)/i;
 // Anchored on `://`, not on the scheme before it: a long run of letters would be rescanned from each of them.

@@ -46,6 +46,7 @@ export function dockerHostShell(ctx: Context): HostShell {
   return async (serverId, command, options) => {
     const server = ctx.stores.servers.get(serverId);
     if (server === undefined) throw new AppError('not_found', 'Server not found', { params: { resource: 'server' } });
+    if (server.kind === 'kubernetes') throw new AppError('bad_request', 'A Kubernetes cluster has no host to run commands on', { params: { reason: 'kubernetes' } });
     if (server.kind === 'ssh') {
       const result = options.stdin === undefined ? await ctx.connections.shell(serverId, command, options.timeoutMs) : await ctx.connections.shellWithInput(serverId, command, options.stdin, options.timeoutMs);
       if (result === null) throw new AppError('server_unreachable', 'The server has no SSH session', { params: { server: server.name } });

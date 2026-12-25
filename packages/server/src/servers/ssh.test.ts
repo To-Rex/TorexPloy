@@ -1,16 +1,19 @@
 /**
  * SSH credentials: pasted keys are normalized (passphrase stripped, public key
  * derived), password sessions hand the secret to ssh through an askpass helper,
- * and the authorized_keys installer is idempotent.
+ * and the authorized_keys installer is idempotent. And the tunnel to the
+ * Kubernetes API of a k3s machine.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createLogger } from '../lib/logger.ts';
 import { runProcess } from '../lib/process.ts';
-import { describeSshFailure, importPrivateKey, INSTALL_KEY_COMMAND, sshFailureReason, SshKeyError, SshSession } from './ssh.ts';
+import { describeSshFailure, importPrivateKey, INSTALL_KEY_COMMAND, KubeTunnel, sshFailureReason, SshKeyError, SshSession } from './ssh.ts';
 
 const logger = createLogger({ level: 'error', json: true, write: () => {} });
 
@@ -115,6 +118,136 @@ test('the authorized_keys installer creates ~/.ssh with strict modes and adds a 
     assert.equal(statSync(join(home, '.ssh')).mode & 0o777, 0o700);
     assert.equal(statSync(join(home, '.ssh', 'authorized_keys')).mode & 0o777, 0o600);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A stand-in `ssh` for the tunnel: `-W` is piped to the port named in `<dir>/mode`, or refused in the words OpenSSH
+ * has for it: through a master only "refused by peer", on a connection of its own the reason sshd gave.
+ */
+function fakeSsh(dir: string): void {
+  writeFileSync(
+    join(dir, 'ssh'),
+    `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs');
+const { connect } = require('node:net');
+const dir = ${JSON.stringify(dir)};
+const args = process.argv.slice(2);
+appendFileSync(dir + '/calls', JSON.stringify(args) + '\\n');
+if (args.includes('-O') || !args.includes('-W')) process.exit(0);
+const mode = readFileSync(dir + '/mode', 'utf8').trim();
+const said = { disabled: 'administratively prohibited: open failed', down: 'connect failed: Connection refused' }[mode];
+if (mode === 'denied') {
+  process.stderr.write('root@example.test: Permission denied (publickey).\\n');
+  process.exit(255);
+} else if (said !== undefined) {
+  const own = args.includes('ControlPath=none');
+  process.stderr.write(own ? 'channel 0: open failed: ' + said + '\\nstdio forwarding failed\\n' : 'Stdio forwarding request failed: Session open refused by peer\\n');
+  process.exit(255);
+} else {
+  const socket = connect(Number(mode), '127.0.0.1');
+  process.stdin.pipe(socket);
+  socket.pipe(process.stdout);
+  socket.on('close', () => process.exit(0));
+  socket.on('error', () => process.exit(255));
+}
+`,
+  );
+  chmodSync(join(dir, 'ssh'), 0o755);
+}
+
+/** Open a connection to the tunnel; resolves with the socket once it is connected. */
+function dial(port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => resolve(socket));
+    socket.once('error', reject);
+  });
+}
+
+const closed = (socket: Socket): Promise<void> => new Promise((resolve) => (socket.destroyed ? resolve() : socket.once('close', () => resolve())));
+/** What comes back for a line; null when the connection ends instead. */
+const said = (socket: Socket, line: string): Promise<string | null> =>
+  new Promise((resolve) => {
+    socket.once('data', (chunk: Buffer) => resolve(chunk.toString())).once('close', () => resolve(null));
+    socket.write(line);
+  });
+
+test('the Kubernetes tunnel pipes each connection through ssh -W, holds 64 at a time and knows why sshd refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ploy-tunnel-'));
+  process.env.PLOY_RUN_DIR = join(dir, 'run');
+  const previousPath = process.env.PATH;
+  process.env.PATH = [dir, previousPath].join(delimiter);
+  fakeSsh(dir);
+  // What k3s would be on the far side: it answers every line in capitals.
+  const arrived = new Set<Socket>();
+  const far = createServer((socket) => {
+    arrived.add(socket);
+    socket.on('data', (chunk: Buffer) => socket.write(chunk.toString().toUpperCase())).on('error', () => undefined);
+  });
+  await new Promise<void>((resolve) => far.listen(0, '127.0.0.1', resolve));
+  writeFileSync(join(dir, 'mode'), String((far.address() as AddressInfo).port));
+  const session = new SshSession({ serverId: 'srv_tunnel_test', host: 'example.test', port: 22, username: 'root', auth: { kind: 'key', privateKey: 'KEY' }, hostKey: 'example.test ssh-ed25519 AAAA' }, logger);
+  const tunnel = new KubeTunnel(session);
+  const open: Socket[] = [];
+  try {
+    assert.equal(tunnel.port, 0);
+    await tunnel.start();
+    assert.ok(tunnel.port > 0);
+
+    const first = await dial(tunnel.port);
+    open.push(first);
+    assert.equal(await said(first, 'hello\n'), 'HELLO\n');
+    const call = (JSON.parse(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')[0]!) as string[]).join(' ');
+    assert.match(call, /root@example\.test -W 127\.0\.0\.1:6443$/, 'the forward goes to the API on the machine itself');
+    assert.ok(call.includes(`ControlPath=${session.controlPath}`), 'over the session\'s one connection');
+
+    // 63 more is the limit; the next one is closed at once and the others keep working.
+    for (let index = 1; index < 64; index++) open.push(await dial(tunnel.port));
+    const extra = await dial(tunnel.port);
+    await closed(extra);
+    assert.equal(await said(open[63]!, 'still\n'), 'STILL\n');
+    assert.equal(tunnel.error, null);
+    assert.equal(await tunnel.reason(), null);
+    // A place that came free is taken again, once the tunnel has seen the first connection go.
+    first.destroy();
+    let answer: string | null = null;
+    for (let tries = 0; answer === null && tries < 100; tries++) {
+      const again = await dial(tunnel.port);
+      open.push(again);
+      answer = await said(again, 'again\n');
+      if (answer === null) await sleep(20);
+    }
+    assert.equal(answer, 'AGAIN\n');
+    for (const socket of open) socket.destroy();
+    // Until the far side has seen them go, which is after the tunnel has: the places are free again.
+    await Promise.all([...arrived].map(closed));
+    assert.equal(tunnel.error, null, 'a connection the panel ends is not a failure of ssh');
+
+    // sshd with `AllowTcpForwarding no`.
+    writeFileSync(join(dir, 'mode'), 'disabled');
+    await closed(await dial(tunnel.port));
+    assert.equal(await tunnel.reason(), 'ssh_forwarding_disabled');
+    assert.match(tunnel.error ?? '', /AllowTcpForwarding/);
+    // Nothing listens on 6443: that is the cluster's trouble, not the connection's.
+    writeFileSync(join(dir, 'mode'), 'down');
+    await closed(await dial(tunnel.port));
+    assert.equal(await tunnel.reason(), null);
+    // Any other failure keeps ssh's own reason.
+    writeFileSync(join(dir, 'mode'), 'denied');
+    await closed(await dial(tunnel.port));
+    assert.equal(await tunnel.reason(), 'ssh_auth');
+
+    const port = tunnel.port;
+    await tunnel.stop();
+    assert.equal(tunnel.port, 0);
+    await assert.rejects(dial(port), 'nothing listens after stop');
+  } finally {
+    process.env.PATH = previousPath;
+    await tunnel.stop();
+    session.dispose();
+    for (const socket of arrived) socket.destroy();
+    await new Promise<void>((resolve) => far.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   }
 });

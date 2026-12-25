@@ -46,6 +46,11 @@ test('brands, acronyms, English terms and their Uzbek endings', () => {
   assert.equal(cyr('bitta ilova, edi, tab’ida'), 'битта илова, эди, таб’ида');
   assert.equal(nl('push qiling, branch’ga, Shift, cache, shell'), 'push qiling, branch’ga, Shift, cache, shell');
   assert.equal(cyr('U ishlaydi, A yozuvi'), 'У ишлайди, A ёзуви');
+  // k3s is not in the list: a name with a digit in it is never converted.
+  assert.equal(cyr('Kubernetes’da k3s’ni kubectl bilan, kubeconfig’dagi manzil, load balancer va ingress, systemd, sshd'), 'Kubernetes’да k3s’ни kubectl билан, kubeconfig’даги манзил, load balancer ва ingress, systemd, sshd');
+  assert.equal(nl('Kubernetes’ga, kubeconfig qoʻshish'), 'Kubernetes’ga, kubeconfig qöşiş');
+  // A value to type into a configuration file stays as typed.
+  assert.equal(cyr('AllowTcpForwarding yes deb yozing'), 'AllowTcpForwarding yes деб ёзинг');
 });
 
 test('placeholders, code, addresses and paths come through untouched', () => {

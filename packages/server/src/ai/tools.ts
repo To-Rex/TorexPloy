@@ -16,7 +16,8 @@
 import { AI_LIMITS, isTerminalDeployment, roleAtLeast, SKILL_NAME_RE, type AiRisk, type AiToolName, type TeamRole } from '@ploy/shared';
 import type { Context } from '../context.ts';
 import { logPath, readLog } from '../deploy/logs.ts';
-import { errorMessage, isAppError } from '../lib/errors.ts';
+import { isCluster } from '../kube/pods.ts';
+import { badRequest, errorMessage, isAppError } from '../lib/errors.ts';
 import type { AiActionRecord, AiChatRecord, AiStore, ApplicationRecord, ServerRecord, ServiceRecord } from '../store/index.ts';
 import { apiAreas, API_CATALOG, describeEntry, EXCLUDED, fillPath, matchApi, riskOf, searchApi, type ApiEntry } from './catalog.ts';
 import type { CodeWorkspaces } from './code.ts';
@@ -110,6 +111,10 @@ function controlledServer(env: ToolEnv, id: string): ServerRecord {
   if (server.kind === 'local' && !env.api.auth(env.actor).user.isInstanceAdmin) {
     throw new ToolError('The local server is shared by every team: only the instance administrator may run commands or change files on it.');
   }
+  // Said before the person is asked to approve anything. The machines of a cluster belong to Kubernetes, also when the panel installed it.
+  if (server.kind === 'kubernetes') {
+    throw badRequest(`${server.name} is a Kubernetes cluster: the host shell and the file tools work on Docker servers only. Work on its applications with exec, logs and the API.`, { reason: 'kubernetes' });
+  }
   return server;
 }
 
@@ -131,6 +136,8 @@ interface ContainerRef {
   serverId: string;
   container: string;
   name: string;
+  /** The application, when it runs on a cluster: it has pods, found when they are needed, and no container to name. */
+  pods?: ApplicationRecord;
 }
 
 /** The running container behind `app:<id>`, `app:<id>/<compose service>` or `service:<id>`, the way the terminal finds it. */
@@ -150,6 +157,7 @@ async function containerOf(env: ToolEnv, target: string, replica: number): Promi
     if (chosen === undefined) throw new ToolError(`No running container${part === undefined ? '' : ` for the service ${part}`}. Running services: ${running.map((candidate) => candidate.service).join(', ') || 'none'}`);
     return { serverId: app.serverId, container: chosen.name, name: `${app.name}/${chosen.service}` };
   }
+  if (isCluster(env.ctx.stores, app.serverId)) return { serverId: app.serverId, container: '', name: app.name, pods: app };
   const active = app.activeDeploymentId === null ? undefined : env.ctx.stores.deployments.get(app.activeDeploymentId);
   const containers = active?.containers ?? [];
   const container = containers[Math.min(replica, Math.max(0, containers.length - 1))];
@@ -178,6 +186,8 @@ async function place(env: ToolEnv, where: string): Promise<Place> {
     return { target: codeFiles(env.workspaces.dir(env.chat.id, app.id), app.name), where, writeRisk: () => 'safe' };
   }
   const ref = await containerOf(env, where, 0);
+  // The file tools read and write through Docker's archive endpoint, which a pod does not have.
+  if (ref.pods !== undefined) throw badRequest(`${ref.name} runs on a Kubernetes cluster, where the file tools do not reach into a container. Use exec (cat, ls, grep) to look inside it, or code:<application id> to change its source.`, { reason: 'kubernetes' });
   const docker = await env.ctx.connections.docker(ref.serverId);
   return { target: containerFiles(docker, ref.container, ref.name), where, writeRisk: () => 'change' };
 }
@@ -319,6 +329,18 @@ async function containerLog(env: ToolEnv, serverId: string, container: string, t
   const stream = await docker.containerLogs(container, { follow: false, tail, timestamps: false, ...(since === undefined ? {} : { since }) });
   let out = '';
   for await (const chunk of stream as AsyncIterable<{ text: string }>) {
+    out += chunk.text;
+    if (out.length > 2_000_000) break;
+  }
+  return stripAnsi(out);
+}
+
+/** What the first pod of an application on a cluster printed; its lines begin with their time. */
+async function podLog(env: ToolEnv, app: ApplicationRecord, tail: number, since: number | undefined, signal: AbortSignal): Promise<string> {
+  const [pod] = await env.ctx.kube.pods.list(app);
+  if (pod === undefined) throw new ToolError(`${app.name} has no running containers (status: ${app.status}). Its last deployment log may say why: api_call GET /api/applications/${app.id}/deployments, then logs with deployment:<id>.`);
+  let out = '';
+  for await (const chunk of env.ctx.kube.pods.logs(app, pod.name, { follow: false, tail, ...(since === undefined ? {} : { since }), signal })) {
     out += chunk.text;
     if (out.length > 2_000_000) break;
   }
@@ -580,7 +602,7 @@ tool(
       title: '',
       detail: target,
       risk: 'safe',
-      run: async () => {
+      run: async (signal) => {
         const [kind, rest = ''] = [target.slice(0, target.indexOf(':')), target.slice(target.indexOf(':') + 1)];
         if (kind === 'deployment') {
           needRole(env, 'viewer', 'Reading a deployment log');
@@ -611,6 +633,7 @@ tool(
           } else {
             const app = stores.applications.getForTeam(env.actor.teamId, id);
             if (app === undefined) throw new ToolError(`No application ${id} in this team.`);
+            if (isCluster(stores, app.serverId)) return guarded(env, { output: filterLines(await podLog(env, app, grep === undefined ? tail : 2_000, since, signal), grep, tail), summary: app.name }, false);
             if (app.kind === 'compose') {
               const stack = await env.ctx.compose.containers(app).catch(() => []);
               const chosen = stack.find((candidate) => part === undefined || candidate.service === part);
@@ -719,7 +742,7 @@ tool(
     command: { type: 'string' },
     title: TITLE,
     timeout: { type: 'integer', description: 'Seconds (default 60, at most 900)' },
-    replica: { type: 'integer', description: 'Which replica (default 0)' },
+    replica: { type: 'integer', description: 'Which replica (default 0; on a Kubernetes cluster a ready one)' },
     reveal: REVEAL,
   },
   ['target', 'command'],
@@ -739,9 +762,13 @@ tool(
       ...revealing(reveal, command),
       run: async (signal) => {
         audit(env, 'ai.exec', { type: target.startsWith('service:') ? 'service' : 'application', id: target.split(':')[1]?.split('/')[0] ?? null, name: ref.name }, { command: command.slice(0, 500), risk });
-        const docker = await env.ctx.connections.docker(ref.serverId);
+        const { pods } = ref;
+        const exec =
+          pods === undefined
+            ? await env.ctx.connections.docker(ref.serverId).then((docker) => () => docker.exec(ref.container, ['sh', '-c', command], { timeoutMs: timeout * 1000, maxOutput: 2_000_000, signal }))
+            : () => env.ctx.kube.pods.run(pods, ['sh', '-c', command], { timeoutMs: timeout * 1000, signal, ...(input.replica === undefined ? {} : { replica: optInt(input, 'replica', 0, 50, 0) }) });
         try {
-          const result = await docker.exec(ref.container, ['sh', '-c', command], { timeoutMs: timeout * 1000, maxOutput: 2_000_000, signal });
+          const result = await exec();
           return guarded(env, commandOutput({ code: result.exitCode, stdout: result.stdout, stderr: result.stderr, timedOut: false }, timeout), reveal);
         } catch (error) {
           if (signal.aborted) throw error;

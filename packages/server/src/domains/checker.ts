@@ -1,19 +1,22 @@
 /**
  * Domain verification: DNS and TLS, checked for real.
  *
- * DNS is "ok" when the host resolves to the server's public address. TLS is
+ * DNS is "ok" when the host resolves to the server's public address (for a
+ * cluster behind a load balancer that has a name: to where that name leads). TLS is
  * "active" only after a real handshake against the host returns a trusted
  * certificate that covers it — not when the proxy merely has the route. The
  * dashboard therefore shows what a visitor would actually experience.
  */
 import { Resolver } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { connect, type PeerCertificate } from 'node:tls';
 import type { DnsStatus, TlsStatus } from '@ploy/shared';
 import { emit, type Context } from '../context.ts';
 import { errorMessage } from '../lib/errors.ts';
 import type { DomainRecord } from '../store/index.ts';
 
-export async function checkDns(host: string, expectedIp: string | null): Promise<{ status: DnsStatus; records: string[] }> {
+/** The addresses a name leads to, and why there are none when there are none. */
+async function addresses(host: string): Promise<{ records: string[]; failure: NodeJS.ErrnoException | null }> {
   const resolver = new Resolver({ timeout: 4_000, tries: 2 });
   const records: string[] = [];
   let failure: NodeJS.ErrnoException | null = null;
@@ -24,11 +27,19 @@ export async function checkDns(host: string, expectedIp: string | null): Promise
       failure = error as NodeJS.ErrnoException;
     }
   }
+  return { records, failure };
+}
+
+/** `expected` is an address, or the name of a cluster's load balancer. `lookup` lets a test answer in place of DNS. */
+export async function checkDns(host: string, expected: string | null, lookup = addresses): Promise<{ status: DnsStatus; records: string[] }> {
+  const { records, failure } = await lookup(host);
   if (records.length === 0) {
     return { status: failure?.code === 'ENOTFOUND' || failure?.code === 'ENODATA' ? 'pending' : 'error', records };
   }
-  if (expectedIp === null) return { status: 'ok', records };
-  return { status: records.includes(expectedIp) ? 'ok' : 'mismatch', records };
+  if (expected === null) return { status: 'ok', records };
+  // A domain pointed at a name is a CNAME to it: both then lead to the same addresses.
+  const wanted = isIP(expected) === 0 ? (await lookup(expected)).records : [expected];
+  return { status: records.some((record) => wanted.includes(record)) ? 'ok' : 'mismatch', records };
 }
 
 /**
@@ -97,7 +108,7 @@ export class DomainChecker {
         emit(this.ctx, domain.teamId, { type: 'domain.updated', id: domain.id, applicationId: domain.applicationId, serviceId: domain.serviceId });
         return stores.domains.get(domain.id);
       }
-      const dns = await checkDns(domain.host, server?.publicIp ?? null);
+      const dns = await checkDns(domain.host, server?.publicIp ?? server?.kubeInfo?.address ?? null);
       stores.domains.setDns(domain.id, dns.status, dns.records);
       if (domain.https && dns.status !== 'pending' && dns.status !== 'error') {
         const tls = await checkTls(domain.host);

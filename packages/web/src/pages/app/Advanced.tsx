@@ -1,13 +1,13 @@
 /**
  * Advanced: how the app runs once built — the run command, what kind of
  * process it is and how many copies, resource limits, health check, rollout
- * strategy, volumes — each in its own card with its own save; host access
+ * strategy, volumes (or, on a cluster, autoscaling) — each in its own card with its own save; host access
  * for compose stacks; and deletion. A list of the sections stays beside
  * them, so a long page of settings is one click from any of its parts.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowLeftRight, Cog, Cpu, Globe, HardDrive, HeartPulse, Network, Power, Repeat, ShieldAlert, SquareTerminal, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Cog, Cpu, Globe, HardDrive, HeartPulse, Network, Power, Repeat, Scaling, ShieldAlert, SquareTerminal, Trash2 } from 'lucide-react';
 import { LIMITS, roleAtLeast, type ApplicationDto } from '@ploy/shared';
 import { useConfirm } from '../../components/Dialog.tsx';
 import { Card, SaveFooter } from '../../components/Frame.tsx';
@@ -15,7 +15,7 @@ import { AffixInput, Button, Callout, Field, Stepper, Switch } from '../../compo
 import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useAppMetrics, useCompose, useRole } from '../../lib/queries.ts';
+import { keys, useAppMetrics, useCompose, useRole, useServer } from '../../lib/queries.ts';
 import { useAppContext } from './AppLayout.tsx';
 import { useAppForm } from './appForm.ts';
 import { VolumesCard } from './Storage.tsx';
@@ -64,6 +64,29 @@ function RuntimeCard({ app }: { app: ApplicationDto }) {
         <Field label={m.appSettings.replicas} hint={m.appSettings.replicasHint} error={errors.replicas}>
           <Stepper value={form.replicas} onChange={(value) => set('replicas', value)} min={1} max={LIMITS.replicasMax} labels={{ decrease: m.advanced.decrease, increase: m.advanced.increase }} />
         </Field>
+      </div>
+    </Card>
+  );
+}
+
+/** A cluster only: more copies under load, from the number of replicas up to a ceiling. */
+function AutoscaleCard({ app }: { app: ApplicationDto }) {
+  const { m, t } = useI18n();
+  const k = m.kube.app;
+  const { form, set, dirty, submit, reset, saving, errors } = useAppForm(app);
+  // Without the metrics API the cluster cannot see the load it would scale by. Unknown counts as there: the server says no if it is not.
+  const blind = useServer(app.serverId).data?.kubernetes?.metrics === false;
+  const on = form.autoscaleMax !== '';
+  return (
+    <Card id="adv-autoscale" icon={<Scaling />} title={k.autoscale} description={k.autoscaleHint} footer={<SaveFooter dirty={dirty} saving={saving} onSave={submit} onReset={reset} />}>
+      <div className="stack">
+        {blind && <Callout tone="info">{m.reasons.kube.kube_metrics_missing}</Callout>}
+        <Switch checked={on} disabled={blind && !on} onChange={(value) => set('autoscaleMax', value ? String(Math.min(LIMITS.autoscaleMax, app.replicas * 2)) : '')} label={k.autoscaleOn} />
+        {on && (
+          <Field label={k.autoscaleMax} hint={t(k.autoscaleNote, { min: app.replicas, max: form.autoscaleMax })} error={errors.autoscaleMax}>
+            <Stepper value={form.autoscaleMax} onChange={(value) => set('autoscaleMax', value)} min={app.replicas + 1} max={LIMITS.autoscaleMax} labels={{ decrease: m.advanced.decrease, increase: m.advanced.increase }} />
+          </Field>
+        )}
       </div>
     </Card>
   );
@@ -247,6 +270,8 @@ function DangerCard({ app }: { app: ApplicationDto }) {
   const confirm = useConfirm();
   const navigate = useNavigate();
   const compose = app.kind === 'compose';
+  const cluster = app.serverKind === 'kubernetes';
+  const text = cluster ? m.kube.app.deleteText : compose ? m.compose.deleteText : m.appSettings.deleteText;
   const remove = useAction((removeData: boolean) => api.delete(`/api/applications/${app.id}?removeData=${removeData}`), {
     success: m.appSettings.deleted,
     invalidate: [keys.project(app.projectId), keys.projects, keys.apps],
@@ -258,7 +283,7 @@ function DangerCard({ app }: { app: ApplicationDto }) {
       tone="bad"
       icon={<Trash2 />}
       title={m.appSettings.deleteTitle}
-      description={compose ? m.compose.deleteText : m.appSettings.deleteText}
+      description={text}
       actions={
         <Button
           variant="danger"
@@ -267,11 +292,12 @@ function DangerCard({ app }: { app: ApplicationDto }) {
           onClick={async () => {
             const result = await confirm({
               title: m.appSettings.deleteTitle,
-              text: compose ? m.compose.deleteText : m.appSettings.deleteText,
+              text,
               confirmLabel: m.common.delete,
               danger: true,
               typeToConfirm: app.name,
-              checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData },
+              // On a cluster an application has no volumes to keep or drop.
+              ...(cluster ? {} : { checkbox: { label: compose ? m.compose.deleteData : m.appSettings.deleteData } }),
             });
             if (result.confirmed) remove.mutate(result.checked);
           }}
@@ -345,6 +371,7 @@ export function AdvancedTab() {
   const app = useAppContext();
   const { m } = useI18n();
   const compose = app.kind === 'compose';
+  const cluster = app.serverKind === 'kubernetes';
   const danger: Section = { id: 'adv-danger', icon: <Trash2 aria-hidden="true" />, label: m.appSettings.danger, danger: true };
   if (compose) {
     return (
@@ -373,7 +400,7 @@ export function AdvancedTab() {
           { id: 'adv-resources', icon: <Cpu aria-hidden="true" />, label: m.advanced.resourcesTitle },
           ...(app.kind === 'web' ? [{ id: 'adv-health', icon: <HeartPulse aria-hidden="true" />, label: m.appSettings.health }] : []),
           { id: 'adv-strategy', icon: <ArrowLeftRight aria-hidden="true" />, label: m.appSettings.strategy },
-          { id: 'adv-volumes', icon: <HardDrive aria-hidden="true" />, label: m.storage.title },
+          cluster ? { id: 'adv-autoscale', icon: <Scaling aria-hidden="true" />, label: m.kube.app.autoscale } : { id: 'adv-volumes', icon: <HardDrive aria-hidden="true" />, label: m.storage.title },
           danger,
         ]}
       />
@@ -383,7 +410,14 @@ export function AdvancedTab() {
         <ResourcesCard app={app} />
         {app.kind === 'web' && <HealthCard app={app} />}
         <StrategyCard app={app} />
-        <VolumesCard app={app} />
+        {cluster ? (
+          <>
+            <AutoscaleCard app={app} />
+            <Callout tone="info">{m.kube.app.noVolumes}</Callout>
+          </>
+        ) : (
+          <VolumesCard app={app} />
+        )}
         <DangerCard app={app} />
       </div>
     </div>

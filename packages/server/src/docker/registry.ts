@@ -24,9 +24,13 @@ export function registryAuthConfig(credentials: RegistryCredentials): RegistryAu
   return { username: credentials.username, password: credentials.password, serveraddress: dockerConfigKey(credentials.serverAddress) };
 }
 
-/** The `X-Registry-Auth` header value: base64url-encoded JSON, as the Engine API specifies it. */
+/**
+ * The `X-Registry-Auth` header value: base64url-encoded JSON, as the Engine API specifies it. With its `=` padding,
+ * which Node's `base64url` leaves out: Docker decodes with the padded alphabet, and on a value it cannot decode it
+ * goes on without a login and says nothing.
+ */
 export function registryAuthHeader(credentials: RegistryCredentials): string {
-  return Buffer.from(JSON.stringify(registryAuthConfig(credentials)), 'utf8').toString('base64url');
+  return Buffer.from(JSON.stringify(registryAuthConfig(credentials)), 'utf8').toString('base64').replaceAll('+', '-').replaceAll('/', '_');
 }
 
 export function cliAuths(registries: readonly RegistryCredentials[]): CliAuths {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../db/database.ts';
 import { LATEST_SCHEMA_VERSION, MIGRATIONS } from '../db/schema.ts';
+import type { KubeInfo } from '../kube/types.ts';
 import { Secrets } from '../lib/secrets.ts';
 import { createStores } from './index.ts';
 
@@ -565,4 +566,169 @@ test('the file-store migration admits the files type, moves domains onto service
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the kubernetes rebuild keeps every server with every column, its child rows and its constraints, and admits clusters', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ploy-migrate30-'));
+  const path = join(dir, 'v29.db');
+  try {
+    // A database as release 29 left it: the local server and an SSH server that uses every column and has rows hanging on it.
+    const raw = new DatabaseSync(path);
+    raw.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+    for (const migration of MIGRATIONS.slice(0, 29)) {
+      raw.exec(`PRAGMA foreign_keys = ${migration.rebuildsTables === true ? 'OFF' : 'ON'}`);
+      raw.exec(migration.sql);
+      raw.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-01-01T00:00:00.000Z');
+    }
+    raw.exec('PRAGMA foreign_keys = ON');
+    const t = '2026-01-01T00:00:00.000Z';
+    raw.exec(`INSERT INTO teams VALUES ('team_a', 'A', 'a', '${t}', '${t}')`);
+    raw.exec(`INSERT INTO projects VALUES ('prj_a', 'team_a', 'P', 'p', NULL, '${t}', '${t}')`);
+    raw.exec(`INSERT INTO registries VALUES ('reg_a', 'team_a', 'GitHub', 'ghcr.io', 'robot', 'sealed', '${t}', '${t}')`);
+    raw.exec(`INSERT INTO servers (id, team_id, name, kind, status, public_ip, created_at, updated_at) VALUES ('srv_local', NULL, 'local', 'local', 'ready', '203.0.113.1', '${t}', '${t}')`);
+    for (const id of ['srv_build', 'srv_standby']) raw.exec(`INSERT INTO servers (id, team_id, name, kind, host, port, username, status, created_at, updated_at) VALUES ('${id}', 'team_a', '${id}', 'ssh', '${id}.example.uz', 22, 'root', 'ready', '${t}', '${t}')`);
+    raw.exec(`INSERT INTO servers (id, team_id, name, kind, host, port, username, ssh_private_key, ssh_public_key, host_key, host_key_fingerprint, status, status_message, status_reason, public_ip, docker_info, proxy_info, last_seen_at, created_at, updated_at, build_server_id, standby_server_id, standby_data)
+              VALUES ('srv_ssh', 'team_a', 'Web 1', 'ssh', '203.0.113.5', 2222, 'deploy', 'sealed-key', 'ssh-ed25519 AAAA', 'ssh-ed25519 BBBB', 'SHA256:abc', 'offline', 'The server stopped responding', 'not_responding', '203.0.113.5',
+                      '{"version":"29.1.0","apiVersion":"1.52","os":"linux","arch":"x86_64","cpus":4,"memoryBytes":8000000000}', '{"running":true,"version":"2.11.0","containerId":"abc"}', '2026-01-02T00:00:00.000Z', '${t}', '2026-01-03T00:00:00.000Z', 'srv_build', 'srv_standby', 1)`);
+    raw.exec(`INSERT INTO applications (id, project_id, team_id, server_id, name, slug, source_type, image, config_updated_at, created_at, updated_at) VALUES ('app_a', 'prj_a', 'team_a', 'srv_ssh', 'Web', 'web', 'image', 'nginx:alpine', '${t}', '${t}', '${t}')`);
+    raw.exec(`INSERT INTO deployments (id, application_id, project_id, team_id, server_id, status, trigger, created_at) VALUES ('dep_a', 'app_a', 'prj_a', 'team_a', 'srv_ssh', 'succeeded', 'manual', '${t}')`);
+    raw.exec(`INSERT INTO services (id, project_id, team_id, server_id, name, slug, type, version, credentials, internal_port, container_name, volume_name, created_at, updated_at) VALUES ('svc_a', 'prj_a', 'team_a', 'srv_ssh', 'DB', 'db', 'postgres', '17', 'sealed', 5432, 'ploy-svc-a', 'ploy-svc-a-data', '${t}', '${t}')`);
+    raw.exec(`INSERT INTO live_copies (service_id, server_id, volume, status) VALUES ('svc_a', 'srv_standby', 'ploy-svc-a-copy', 'live')`);
+    raw.exec(`INSERT INTO moved_images (server_id, image, image_id, layers, parts) VALUES ('srv_ssh', 'ploy/web:1', 'sha256:1', '[]', '[]')`);
+    raw.exec(`INSERT INTO moves (id, from_server_id, to_server_id, services, applications, created_at) VALUES ('mov_a', 'srv_ssh', 'srv_standby', '[]', '["app_a"]', '${t}')`);
+    const before = raw.prepare('SELECT * FROM servers ORDER BY id').all();
+    raw.close();
+
+    const db = openDatabase(path);
+    assert.equal(db.schemaVersion, LATEST_SCHEMA_VERSION);
+    assert.ok(LATEST_SCHEMA_VERSION >= 30);
+    assert.equal(db.get('PRAGMA foreign_keys')!.foreign_keys, 1, 'foreign keys are back on');
+    assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
+
+    // Every row as it was, column for column, and nothing of a cluster on it.
+    const cluster = { kubeconfig: null, kube_install: null, kube_info: null, kube_address: null, registry_id: null, registry_repository: null };
+    assert.equal(before.length, 4);
+    assert.deepEqual(db.all('SELECT * FROM servers ORDER BY id').map((row) => ({ ...row })), before.map((row) => ({ ...row, ...cluster })));
+    assert.deepEqual(db.all('PRAGMA table_info(servers)').map((column) => column.name), [...Object.keys(before[0]!), ...Object.keys(cluster)], 'the old columns stay where they were');
+    for (const table of ['applications', 'deployments', 'services', 'live_copies', 'moved_images', 'moves']) assert.equal(db.scalar(`SELECT COUNT(*) FROM ${table}`), 1, `no cascade wiped ${table}`);
+    const indexes = db.all("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'servers' AND name LIKE 'idx_%'").map((row) => String(row.name)).sort();
+    assert.deepEqual(indexes, ['idx_servers_single_local', 'idx_servers_team']);
+
+    const stores = createStores(db, new Secrets('k'.repeat(48)));
+    const ssh = stores.servers.get('srv_ssh')!;
+    assert.deepEqual([ssh.kind, ssh.buildServerId, ssh.standbyServerId, ssh.standbyData, ssh.dockerInfo?.arch, ssh.proxyInfo?.version, ssh.kubeInfo], ['ssh', 'srv_build', 'srv_standby', true, 'x86_64', '2.11.0', null]);
+    assert.equal(stores.applications.get('app_a')!.autoscaleMax, null, 'no application scales by itself after the upgrade');
+
+    // The old constraints still hold, and the new kind passes them only with a team.
+    const insert = (id: string, kind: string, team: string | null, extra = ''): unknown =>
+      db.run(`INSERT INTO servers (id, team_id, name, kind, created_at, updated_at${extra === '' ? '' : `, ${extra.split('=')[0]}`}) VALUES (?, ?, 'x', ?, ?, ?${extra === '' ? '' : `, ${extra.split('=')[1]}`})`, id, team, kind, t, t);
+    assert.throws(() => insert('srv_x', 'local', null), /UNIQUE/, 'still only one local server');
+    assert.throws(() => insert('srv_x', 'vm', 'team_a'), /CHECK/);
+    assert.throws(() => insert('srv_x', 'ssh', null), /CHECK/, 'only the local server belongs to nobody');
+    assert.throws(() => insert('srv_x', 'kubernetes', null), /CHECK/);
+    assert.throws(() => insert('srv_x', 'ssh', 'team_a', "status='gone'"), /CHECK/);
+    assert.throws(() => insert('srv_x', 'ssh', 'team_a', 'standby_data=2'), /CHECK/);
+    assert.throws(() => insert('srv_x', 'kubernetes', 'team_a', "kube_install='kubeadm'"), /CHECK/);
+    assert.throws(() => insert('srv_x', 'ssh', 'team_missing'), /FOREIGN KEY/);
+    insert('srv_k3s', 'kubernetes', 'team_a', "kube_install='k3s'");
+    const pasted = stores.servers.createKube({ teamId: 'team_a', name: 'Production', sealedKubeconfig: 'sealed' });
+    assert.deepEqual([pasted.kind, pasted.status, pasted.standbyData], ['kubernetes', 'pending', false]);
+
+    // The foreign keys point at the rebuilt table, both ways.
+    assert.throws(() => db.run("UPDATE servers SET registry_id = 'reg_missing' WHERE id = ?", pasted.id), /FOREIGN KEY/);
+    stores.servers.setRegistry(pasted.id, 'reg_a', 'acme/apps');
+    db.run("DELETE FROM registries WHERE id = 'reg_a'");
+    assert.equal(stores.servers.get(pasted.id)!.registryId, null, 'a deleted registry leaves the cluster without one');
+    assert.throws(() => stores.servers.delete('srv_ssh'), /FOREIGN KEY/, 'a server with applications still cannot be deleted');
+    stores.servers.delete('srv_build');
+    assert.equal(stores.servers.get('srv_ssh')!.buildServerId, null);
+    stores.servers.delete('srv_standby');
+    assert.equal(stores.servers.get('srv_ssh')!.standbyServerId, null);
+    assert.equal(db.scalar('SELECT (SELECT COUNT(*) FROM live_copies) + (SELECT COUNT(*) FROM moves)'), 0, 'what hung on the standby server went with it');
+    stores.applications.delete('app_a');
+    stores.services.delete('svc_a');
+    stores.servers.delete('srv_ssh');
+    assert.equal(db.scalar('SELECT COUNT(*) FROM moved_images'), 0);
+    stores.teams.delete('team_a');
+    assert.deepEqual(stores.servers.listAll().map((server) => server.id), ['srv_local'], 'a team takes its servers and clusters with it');
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cluster row round-trips: a pasted kubeconfig stays sealed, a k3s machine is kept like an SSH server', () => {
+  const { stores, db, team, local } = setup();
+  const secrets = new Secrets('k'.repeat(48));
+  const kubeconfig = 'apiVersion: v1\nkind: Config\nusers:\n- name: admin\n  user:\n    token: very-secret-token\n';
+
+  const pasted = stores.servers.createKube({ teamId: team.id, name: 'Production', sealedKubeconfig: secrets.seal(kubeconfig, 'kube') });
+  assert.deepEqual(
+    [pasted.teamId, pasted.name, pasted.kind, pasted.status, pasted.kubeInstall, pasted.host, pasted.sshPrivateKey, pasted.kubeInfo, pasted.kubeAddress, pasted.registryId, pasted.registryRepository],
+    [team.id, 'Production', 'kubernetes', 'pending', null, null, null, null, null, null, null],
+  );
+  assert.ok(!String(db.scalar('SELECT kubeconfig FROM servers WHERE id = ?', pasted.id)).includes('very-secret-token'));
+  assert.equal(secrets.open(pasted.kubeconfig!, 'kube'), kubeconfig);
+  assert.throws(() => secrets.open(pasted.kubeconfig!, 'ssh'), 'a kubeconfig opens for clusters only');
+
+  const machine = { teamId: team.id, name: 'k3s', host: '203.0.113.20', port: 2222, username: 'ubuntu', sealedPrivateKey: 'sealed-key', publicKey: 'ssh-ed25519 AAAA', hostKey: 'ssh-ed25519 BBBB', hostKeyFingerprint: 'SHA256:abc' };
+  const k3s = stores.servers.createK3s({ id: 'srv_k3s0000000001', ...machine });
+  assert.deepEqual(
+    [k3s.id, k3s.kind, k3s.kubeInstall, k3s.status, k3s.host, k3s.port, k3s.username, k3s.sshPrivateKey, k3s.sshPublicKey, k3s.hostKey, k3s.hostKeyFingerprint, k3s.kubeconfig],
+    ['srv_k3s0000000001', 'kubernetes', 'k3s', 'pending', '203.0.113.20', 2222, 'ubuntu', 'sealed-key', 'ssh-ed25519 AAAA', 'ssh-ed25519 BBBB', 'SHA256:abc', null],
+  );
+  const ssh = stores.servers.createSsh({ ...machine, name: 'docker', host: '203.0.113.21' });
+  assert.deepEqual([ssh.kind, ssh.kubeInstall, ssh.hostKey], ['ssh', null, 'ssh-ed25519 BBBB'], 'an SSH server is made as before');
+
+  // What the panel reads from the cluster, and what its owner sets.
+  const info: KubeInfo = {
+    version: 'v1.37.4+k3s1',
+    nodes: [{ name: 'node-1', ready: true, controlPlane: true, arch: 'arm64', cpus: 4, memoryBytes: 8_000_000_000, address: '10.0.0.5', version: 'v1.37.4+k3s1' }],
+    address: 'lb.example.com',
+    issue: 'kube_ports_taken',
+    issueDetail: 'kube-system/traefik',
+    metrics: true,
+    storage: 'node',
+    expiresAt: '2027-12-01T00:00:00.000Z',
+  };
+  const registry = stores.registries.create(team.id, { name: 'GitHub', serverAddress: 'ghcr.io', username: 'robot', password: 'p' });
+  stores.servers.setKubeInfo(k3s.id, info);
+  stores.servers.setKubeconfig(k3s.id, secrets.seal(kubeconfig, 'kube'));
+  stores.servers.setKubeAddress(k3s.id, '203.0.113.7');
+  stores.servers.setRegistry(k3s.id, registry.id, 'acme/apps');
+  stores.servers.setStatus(k3s.id, 'ready', null);
+  let stored = stores.servers.get(k3s.id)!;
+  assert.deepEqual(stored.kubeInfo, info);
+  assert.equal(secrets.open(stored.kubeconfig!, 'kube'), kubeconfig);
+  assert.deepEqual([stored.kubeAddress, stored.registryId, stored.registryRepository], ['203.0.113.7', registry.id, 'acme/apps']);
+  assert.deepEqual(stores.servers.get(pasted.id)!.kubeInfo, null, 'another cluster is untouched');
+
+  // A new name changes nothing else; another machine has to be verified again, as with an SSH server, and is still a k3s cluster.
+  stores.servers.update(k3s.id, { name: 'k3s main', buildServerId: ssh.id });
+  stored = stores.servers.get(k3s.id)!;
+  assert.deepEqual([stored.name, stored.buildServerId, stored.status, stored.hostKey, stored.kubeAddress], ['k3s main', ssh.id, 'ready', 'ssh-ed25519 BBBB', '203.0.113.7']);
+  stores.servers.update(k3s.id, { host: '203.0.113.30' });
+  stored = stores.servers.get(k3s.id)!;
+  assert.deepEqual([stored.host, stored.status, stored.hostKey, stored.hostKeyFingerprint, stored.kind, stored.kubeInstall, stored.registryId], ['203.0.113.30', 'pending', null, null, 'kubernetes', 'k3s', registry.id]);
+
+  stores.servers.setKubeAddress(k3s.id, null);
+  stores.servers.setRegistry(k3s.id, null, null);
+  stored = stores.servers.get(k3s.id)!;
+  assert.deepEqual([stored.kubeAddress, stored.registryId, stored.registryRepository], [null, null, null]);
+
+  // A cluster belongs to its team, like an SSH server.
+  const rival = otherTeam(stores, local.id);
+  assert.deepEqual(stores.servers.listForTeam(team.id).map((server) => server.kind), ['local', 'kubernetes', 'kubernetes', 'ssh']);
+  assert.equal(stores.servers.getForTeam(rival.team.id, pasted.id), undefined);
+  assert.deepEqual(stores.servers.listForTeam(rival.team.id).map((server) => server.kind), ['local']);
+});
+
+test('autoscaling is part of what a deployment runs with: a change waits for a redeploy', async () => {
+  const { stores, app } = setup();
+  assert.equal(app.autoscaleMax, null);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const scaled = stores.applications.update(app.id, { autoscaleMax: 6 });
+  assert.equal(scaled.autoscaleMax, 6);
+  assert.ok(scaled.configUpdatedAt > app.configUpdatedAt);
+  assert.equal(stores.applications.update(app.id, { autoscaleMax: null }).autoscaleMax, null);
 });

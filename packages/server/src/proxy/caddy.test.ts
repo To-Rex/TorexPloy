@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildCaddyConfig } from './caddy.ts';
+import { buildCaddyConfig, type ProxyRoute } from './caddy.ts';
 
 /** A real Caddy binary, when available (`PLOY_TEST_CADDY` or PATH). */
 function caddyBinary(): string | null {
@@ -289,6 +290,58 @@ test('real Caddy routes path prefixes, strips them, and redirects with path and 
     web.server.close();
     api.server.close();
     docs.server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Every kind of route the generator knows: replicas, a stripped path, a redirect, a streamed upstream, no upstream, a wildcard DNS name. */
+const EVERY_ROUTE: ProxyRoute[] = [
+  { host: 'shop.example.uz', https: true, upstreams: ['ploy-shop-1:3000', 'ploy-shop-2:3000'], label: 'Shop' },
+  { host: 'shop.example.uz', path: '/api', stripPath: true, https: true, upstreams: ['ploy-api-1:8080'], label: 'API' },
+  { host: 'www.example.uz', https: true, upstreams: [], label: 'Shop', redirectTo: 'https://shop.example.uz' },
+  { host: 'files.example.uz', https: false, upstreams: ['ploy-db-files:8333'], label: 'Files', stream: true },
+  { host: 'idle-ab12cd.203-0-113-7.sslip.io', https: false, upstreams: [], label: 'Idle <b>' },
+  { host: 'api.203-0-113-7.sslip.io', https: true, upstreams: ['api:8080'], label: 'API' },
+];
+
+test('a caller that sets neither flag gets the config it got before the flags existed, byte for byte', () => {
+  const render = (flags: { http3?: boolean; passiveHealth?: boolean }): string => JSON.stringify(buildCaddyConfig({ acmeEmail: 'ops@example.uz', routes: EVERY_ROUTE, ...flags }), null, 2);
+  // The hash of what the generator made of these routes in release 0.20.0, the last one without the flags.
+  assert.equal(createHash('sha256').update(render({})).digest('hex'), '3e97694a13f0c7bf3901b7908642772327610d64190886299fefdfabe04855bd');
+  assert.equal(render({}).length, 15340);
+  assert.equal(render({ http3: true, passiveHealth: true }), render({}));
+});
+
+test('a cluster config has no HTTP/3 and no passive health checks, keeps the retries, and differs in nothing else', () => {
+  const input = { acmeEmail: 'ops@example.uz', routes: EVERY_ROUTE };
+  const today = buildCaddyConfig(input);
+  const cluster = buildCaddyConfig({ ...input, http3: false, passiveHealth: false });
+  const text = JSON.stringify(cluster);
+  assert.equal(text.includes('health_checks'), false);
+  assert.equal(text.includes('h3'), false);
+  assert.equal(text.split('"retries":2').length - 1, 4, 'every proxied route still retries');
+
+  // Taking exactly those two things out of today's config gives the cluster's.
+  const without = (drop: { http3: boolean; passiveHealth: boolean }): unknown =>
+    JSON.parse(JSON.stringify(today), (key, value: unknown) => (drop.passiveHealth && key === 'health_checks' ? undefined : drop.http3 && key === 'protocols' ? ['h1', 'h2'] : value));
+  assert.deepEqual(cluster, without({ http3: true, passiveHealth: true }));
+  // Each flag does its own thing only.
+  assert.deepEqual(buildCaddyConfig({ ...input, http3: false }), without({ http3: true, passiveHealth: false }));
+  assert.deepEqual(buildCaddyConfig({ ...input, passiveHealth: false }), without({ http3: false, passiveHealth: true }));
+});
+
+test('real Caddy accepts a cluster config', (t) => {
+  const binary = caddyBinary();
+  if (binary === null) {
+    t.skip('caddy binary not available (set PLOY_TEST_CADDY)');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'ploy-caddy-'));
+  try {
+    writeFileSync(join(dir, 'cluster.json'), JSON.stringify(buildCaddyConfig({ acmeEmail: 'ops@example.uz', routes: EVERY_ROUTE, http3: false, passiveHealth: false })));
+    const validation = spawnSync(binary, ['validate', '--config', join(dir, 'cluster.json')], { encoding: 'utf8', env: { ...process.env, HOME: dir, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir } });
+    assert.equal(validation.status, 0, validation.stderr);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

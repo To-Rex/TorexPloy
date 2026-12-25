@@ -98,6 +98,10 @@ export function registerRegistryRoutes(app: Hono<Env>, ctx: Context): void {
 
   app.delete('/api/registries/:id', (c) => {
     const registry = load(c);
+    // A cluster gets every image it builds through its registry: it is pointed at another one first.
+    if (stores.servers.listAll().some((server) => server.registryId === registry.id)) {
+      throw new AppError('conflict', 'A Kubernetes cluster keeps its images in this registry. Choose another registry for the cluster first', { params: { reason: 'registry_in_use' } });
+    }
     // Applications keep their image reference; later pulls simply go out without these credentials.
     stores.registries.delete(registry.id);
     audit(ctx, c, 'registry.deleted', { type: 'registry', id: registry.id, name: registry.name }, { serverAddress: registry.serverAddress });

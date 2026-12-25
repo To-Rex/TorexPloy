@@ -277,3 +277,34 @@ test('an image that was loaded with a layer missing is a failure, although Docke
     daemon.close();
   }
 });
+
+test('a push carries the login, reports what the registry stored by its digest, and a refusal inside the stream is a failure', async () => {
+  const digest = `sha256:${'ab'.repeat(32)}`;
+  const seen: { url: string; auth: string | undefined }[] = [];
+  const daemon = await fakeDaemon((req, res) => {
+    seen.push({ url: req.url ?? '', auth: req.headers['x-registry-auth'] as string | undefined });
+    const tag = new URL(req.url ?? '', 'http://docker').searchParams.get('tag');
+    const lines: unknown[] = [{ status: 'The push refers to repository [registry.example.uz:5000/team/apps]' }, { status: 'Preparing', id: '5f70bf18a086' }, { status: 'Pushing', id: '5f70bf18a086', progressDetail: { current: 512, total: 1024 } }, { status: 'Pushed', id: '5f70bf18a086' }];
+    // Docker's own image store says the digest twice; the containerd one only in the status line; a registry that refuses says neither.
+    if (tag !== 'refused') lines.push({ status: `${tag}: digest: ${digest} size: 1234` });
+    if (tag === 'classic') lines.push({ progressDetail: {}, aux: { Tag: tag, Digest: digest, Size: 1234 } });
+    if (tag === 'refused') lines.push({ errorDetail: { message: 'denied: requested access to the resource is denied' }, error: 'denied: requested access to the resource is denied' });
+    res.end(lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  });
+  const client = new DockerClient(daemon.socket);
+  const lines: string[] = [];
+  try {
+    assert.equal(await client.pushImage('registry.example.uz:5000/team/apps:classic', 'bG9naW4', (line) => lines.push(line)), digest);
+    assert.deepEqual(seen[0], { url: '/v1.47/images/registry.example.uz%3A5000%2Fteam%2Fapps/push?tag=classic', auth: 'bG9naW4' });
+    assert.deepEqual(lines, ['The push refers to repository [registry.example.uz:5000/team/apps]', '5f70bf18a086: Pushed', `classic: digest: ${digest} size: 1234`], 'the progress of every layer is not a log line');
+    assert.equal(await client.pushImage('registry.example.uz:5000/team/apps:containerd', 'bG9naW4'), digest);
+    await assert.rejects(client.pushImage('registry.example.uz:5000/team/apps:refused', 'bG9naW4'), /denied: requested access to the resource is denied/);
+    // A stream that ends without a digest did not store anything anybody could run.
+    daemon.server.removeAllListeners('request');
+    daemon.server.on('request', (_req, res) => res.end(`${JSON.stringify({ status: 'Pushed', id: '5f70bf18a086' })}\n`));
+    await assert.rejects(client.pushImage('registry.example.uz:5000/team/apps:silent', 'bG9naW4'), /did not confirm registry\.example\.uz:5000\/team\/apps:silent with a digest/);
+  } finally {
+    client.close();
+    daemon.close();
+  }
+});

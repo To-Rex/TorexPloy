@@ -27,6 +27,7 @@ import {
   normalizeRegistryAddress,
   NOTIFICATION_EVENTS,
   REGISTRY_HOST_RE,
+  REGISTRY_REPOSITORY_RE,
   REPO_FULL_NAME_RE,
   GITLAB_PATH_RE,
   BITBUCKET_REPO_RE,
@@ -220,6 +221,9 @@ const sshHostSchema = z
 
 const sshUsernameSchema = z.string().trim().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 
+const passwordAuthSchema = z.object({ method: z.literal('password'), password: z.string().min(1).max(1024) });
+const privateKeyAuthSchema = z.object({ method: z.literal('privateKey'), privateKey: z.string().trim().min(1).max(LIMITS.sshKeyMax), passphrase: z.string().max(1024).optional() });
+
 /**
  * How the control plane gets onto an SSH server.
  *
@@ -230,11 +234,7 @@ const sshUsernameSchema = z.string().trim().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
  * - `privateKey`: the operator's own private key (OpenSSH or PEM, optionally
  *   passphrase-protected). It is stored encrypted and used for every connection.
  */
-export const serverAuthSchema = z.discriminatedUnion('method', [
-  z.object({ method: z.literal('key') }),
-  z.object({ method: z.literal('password'), password: z.string().min(1).max(1024) }),
-  z.object({ method: z.literal('privateKey'), privateKey: z.string().trim().min(1).max(LIMITS.sshKeyMax), passphrase: z.string().max(1024).optional() }),
-]);
+export const serverAuthSchema = z.discriminatedUnion('method', [z.object({ method: z.literal('key') }), passwordAuthSchema, privateKeyAuthSchema]);
 export type ServerAuthInput = z.infer<typeof serverAuthSchema>;
 export type ServerAuthMethod = ServerAuthInput['method'];
 
@@ -246,6 +246,29 @@ export const createServerSchema = z.object({
   auth: serverAuthSchema.default({ method: 'key' }),
 });
 export type CreateServerInput = z.input<typeof createServerSchema>;
+
+/** A kubeconfig as pasted: YAML, so not trimmed. What it must hold is checked by the server, which answers with a reason. */
+const kubeconfigSchema = z.string().min(1).max(LIMITS.kubeconfigMax);
+
+/** A cluster somebody else runs, added by its kubeconfig. */
+export const createKubeServerSchema = z.object({
+  name: nameSchema,
+  kubeconfig: kubeconfigSchema,
+});
+export type CreateKubeServerInput = z.infer<typeof createKubeServerSchema>;
+
+/** A machine the panel installs k3s on: reached over SSH exactly as a Docker server is. */
+export const createK3sServerSchema = createServerSchema;
+export type CreateK3sServerInput = CreateServerInput;
+
+/** A machine that joins a k3s cluster. The panel signs in once to install the agent and keeps nothing, so there is no key to add by hand. */
+export const addKubeNodeSchema = z.object({
+  host: sshHostSchema,
+  port: portSchema.default(22),
+  username: sshUsernameSchema.default('root'),
+  auth: z.discriminatedUnion('method', [passwordAuthSchema, privateKeyAuthSchema]),
+});
+export type AddKubeNodeInput = z.input<typeof addKubeNodeSchema>;
 
 export const updateServerSchema = z.object({
   name: nameSchema.optional(),
@@ -260,6 +283,13 @@ export const updateServerSchema = z.object({
   standbyServerId: z.string().min(1).max(64).nullable().optional(),
   /** Databases and volumes go along too, from their last backup. */
   standbyData: z.boolean().optional(),
+  /** A cluster added by its kubeconfig: a new one in its place. */
+  kubeconfig: kubeconfigSchema.optional(),
+  /** A cluster: the connected registry images built from source are pushed to, and the repository inside it; both or neither. */
+  registryId: z.string().min(1).max(64).nullable().optional(),
+  registryRepository: z.string().trim().min(1).max(200).regex(REGISTRY_REPOSITORY_RE).nullable().optional(),
+  /** A cluster: its public address, when it reports a private one or none; null goes back to what it reports. */
+  address: z.string().trim().pipe(z.union([z.ipv4(), z.ipv6()], { error: 'Must be an IP address' })).nullable().optional(),
 });
 export type UpdateServerInput = z.infer<typeof updateServerSchema>;
 
@@ -483,6 +513,8 @@ export const runtimeSettingsSchema = z.object({
   kind: z.enum(APP_KINDS),
   port: portSchema.nullable(),
   replicas: z.int().min(1).max(LIMITS.replicasMax),
+  /** On a cluster: the most replicas the load may bring up; null keeps `replicas` fixed. */
+  autoscaleMax: z.int().min(2).max(LIMITS.autoscaleMax).nullable(),
   cpuLimit: z.number().min(0.05).max(LIMITS.cpuMax).nullable(),
   memoryLimitMb: z.int().min(LIMITS.memoryMbMin).max(LIMITS.memoryMbMax).nullable(),
   healthCheckPath: z

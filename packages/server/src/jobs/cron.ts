@@ -13,6 +13,7 @@ import { APP_CAPABILITIES } from '../deploy/deployer.ts';
 import { resolveAppEnv, withPlatformEnv } from '../deploy/env.ts';
 import { LogWriter, logPath, removeLog } from '../deploy/logs.ts';
 import { cronContainer, LABEL_APP, LABEL_MANAGED, LABEL_PROJECT, LABEL_ROLE, projectNetwork } from '../docker/naming.ts';
+import { isCluster } from '../kube/pods.ts';
 import { nextRunFor } from '../lib/cron.ts';
 import { AppError, errorMessage } from '../lib/errors.ts';
 import type { CronJobRecord, CronRunRecord } from '../store/index.ts';
@@ -35,6 +36,9 @@ export class CronRunner {
       // Advance first, so a slow run or a crash cannot fire the same slot twice.
       stores.cron.update(job.id, { nextRunAt: nextRunFor(job.schedule, now, timeZone).toISOString() });
       if (this.active.has(job.id) || stores.cron.isRunning(job.id)) continue;
+      // A run is a Docker container: a job whose application is on a cluster has nowhere to run.
+      const app = stores.applications.get(job.applicationId);
+      if (app !== undefined && isCluster(stores, app.serverId)) continue;
       this.start(job, 'schedule');
     }
   }

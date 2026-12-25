@@ -26,6 +26,8 @@ export interface AppForm {
   kind: ApplicationDto['kind'];
   port: string;
   replicas: string;
+  /** Empty: the number of copies stays as set. */
+  autoscaleMax: string;
   cpuLimit: string;
   memoryLimitMb: string;
   healthCheckPath: string;
@@ -48,6 +50,7 @@ export function fromApp(app: ApplicationDto): AppForm {
     kind: app.kind,
     port: app.port === null ? '' : String(app.port),
     replicas: String(app.replicas),
+    autoscaleMax: app.autoscaleMax === null ? '' : String(app.autoscaleMax),
     cpuLimit: app.cpuLimit === null ? '' : String(app.cpuLimit),
     memoryLimitMb: app.memoryLimitMb === null ? '' : String(app.memoryLimitMb),
     healthCheckPath: app.healthCheckPath ?? '',
@@ -76,6 +79,7 @@ export function toPatch(app: ApplicationDto, form: AppForm): UpdateApplicationIn
   if (changed('kind') && form.kind !== 'compose') patch.kind = form.kind;
   if (changed('port')) patch.port = numOrNull(form.port);
   if (changed('replicas')) patch.replicas = Number(form.replicas);
+  if (changed('autoscaleMax')) patch.autoscaleMax = numOrNull(form.autoscaleMax);
   if (changed('cpuLimit')) patch.cpuLimit = numOrNull(form.cpuLimit);
   if (changed('memoryLimitMb')) patch.memoryLimitMb = numOrNull(form.memoryLimitMb);
   if (changed('healthCheckPath')) patch.healthCheckPath = orNull(form.healthCheckPath);

@@ -13,7 +13,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useCatalog, useServers } from '../../lib/queries.ts';
+import { keys, useCatalog, useDockerServers } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 
 type Credentials = Record<ServiceCredentialField, string>;
@@ -30,7 +30,7 @@ export function NewServiceDialog({ projectId, open, onClose }: { projectId: stri
   const { m, t } = useI18n();
   const navigate = useNavigate();
   const catalog = useCatalog();
-  const servers = useServers();
+  const servers = useDockerServers();
   const [type, setType] = useState<ServiceType>('postgres');
   const [version, setVersion] = useState('');
   const [name, setName] = useState('');

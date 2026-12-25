@@ -152,7 +152,8 @@ export class Failover {
   private async watch(server: ServerRecord): Promise<void> {
     const { stores, config } = this.ctx;
     const target = server.standbyServerId === null ? undefined : stores.servers.get(server.standbyServerId);
-    if (server.kind === 'local' || server.lastSeenAt === null || target?.status !== 'ready' || this.returned(server.id) || stores.settings.getRaw(doneKey(server.id)) === server.lastSeenAt || (await this.alive(server, target))) {
+    // Only a Docker server reached over SSH moves: the panel's own machine has its standby panel, and a cluster looks after its nodes itself.
+    if (server.kind !== 'ssh' || server.lastSeenAt === null || target?.status !== 'ready' || this.returned(server.id) || stores.settings.getRaw(doneKey(server.id)) === server.lastSeenAt || (await this.alive(server, target))) {
       this.silent.delete(server.id);
       return;
     }

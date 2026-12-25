@@ -25,6 +25,7 @@ import type { CreateServiceInput } from '@ploy/shared';
 import { emit, type Context } from '../context.ts';
 import type { DockerClient } from '../docker/client.ts';
 import { CHECK_ROLE, idPart, LABEL_MANAGED, LABEL_PROJECT, LABEL_ROLE, LABEL_SERVICE, LABEL_TEAM, projectNetwork, serviceContainer, serviceVolume } from '../docker/naming.ts';
+import { isCluster, refusal } from '../kube/pods.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { newId } from '../lib/ids.ts';
 import { S3Client } from '../lib/s3.ts';
@@ -70,6 +71,7 @@ export class ServiceManager {
    */
   create(project: ProjectRecord, input: CreateServiceInput, options: { slug?: string; provision?: boolean } = {}): ServiceRecord {
     const { stores } = this.ctx;
+    if (isCluster(stores, input.serverId)) throw refusal('serverId', 'Databases and storage run on Docker servers only');
     const entry = catalogEntry(input.type);
     const version = input.version ?? entry.defaultVersion;
     if (!entry.versions.includes(version)) {

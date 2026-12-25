@@ -203,7 +203,8 @@ export class Notifier {
   serverResources(server: ServerRecord, kind: ResourceAlert, values: Record<string, string>): void {
     this.dispatch(server.teamId, 'server.resources', null, (texts) => ({
       title: fill({ disk_full: texts.diskFull, disk_filling: texts.diskFilling, memory: texts.memoryBusy, cpu: texts.cpuBusy }[kind], { server: server.name, ...values }),
-      lines: kind === 'disk_full' || kind === 'disk_filling' ? [texts.diskHint] : [],
+      // The hint names a button of a Docker server's page; a cluster has none.
+      lines: (kind === 'disk_full' || kind === 'disk_filling') && server.kind !== 'kubernetes' ? [texts.diskHint] : [],
       detail: null,
       path: `/servers/${server.id}`,
     }));

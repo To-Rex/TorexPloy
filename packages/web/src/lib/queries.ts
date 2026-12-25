@@ -150,8 +150,8 @@ export const useDeployments = (appId: string) =>
 export const useDeployment = (id: string) =>
   useQuery({ queryKey: keys.deployment(id), queryFn: () => api.get<DeploymentDto & { applicationName: string }>(`/api/deployments/${id}`) });
 
-export const useAppContainers = (id: string) =>
-  useQuery({ queryKey: keys.appPart(id, 'containers'), queryFn: () => api.get<ContainerDto[]>(`/api/applications/${id}/containers`), refetchInterval: 15_000, retry: false });
+export const useAppContainers = (id: string, enabled = true) =>
+  useQuery({ queryKey: keys.appPart(id, 'containers'), queryFn: () => api.get<ContainerDto[]>(`/api/applications/${id}/containers`), refetchInterval: 15_000, retry: false, enabled });
 export const useCompose = (id: string, enabled = true) => useQuery({ queryKey: keys.appPart(id, 'compose'), queryFn: () => api.get<ComposeDto>(`/api/applications/${id}/compose`), enabled });
 export const useAppVariables = (id: string) => useQuery({ queryKey: keys.appPart(id, 'variables'), queryFn: () => api.get<VariablesDto>(`/api/applications/${id}/variables`) });
 export const useDomains = (id: string) => useQuery({ queryKey: keys.appPart(id, 'domains'), queryFn: () => api.get<DomainDto[]>(`/api/applications/${id}/domains`) });
@@ -234,6 +234,9 @@ export const useServiceDomains = (id: string) => useQuery({ queryKey: keys.servi
 export const useCatalog = () => useQuery({ queryKey: keys.catalog, queryFn: () => api.get<ServiceCatalogEntryDto[]>('/api/catalog/services'), staleTime: Infinity });
 
 export const useServers = () => useQuery({ queryKey: keys.servers, queryFn: () => api.get<ServerDto[]>('/api/servers') });
+/** Where databases, file stores, Compose stacks and templates can go: a cluster takes applications only. */
+export const useDockerServers = () =>
+  useQuery({ queryKey: keys.servers, queryFn: () => api.get<ServerDto[]>('/api/servers'), select: (servers) => servers.filter((server) => server.kind !== 'kubernetes') });
 export const useServer = (id: string) => useQuery({ queryKey: keys.server(id), queryFn: () => api.get<ServerDto>(`/api/servers/${id}`) });
 export const useServerMetrics = (id: string, range: MetricRange) =>
   useQuery({

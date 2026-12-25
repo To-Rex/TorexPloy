@@ -130,6 +130,10 @@ export interface ContainerInspect {
 export interface ImageInspect {
   Id: string;
   RepoTags: string[] | null;
+  /** `repository@sha256:…` for every repository the image was pulled from or pushed to. */
+  RepoDigests?: string[] | null;
+  /** In Go's words (`amd64`, `arm64`). */
+  Architecture?: string;
   Size: number;
   Created: string;
   Config: {
@@ -606,6 +610,36 @@ export class DockerClient {
         lastStatus = line;
       }
     }
+  }
+
+  /**
+   * Push `repository:tag` to its registry and return the digest it has there (`sha256:…`). As with a pull, a failure
+   * is an `error` record inside a 200 response, so the stream is read to the end.
+   */
+  async pushImage(reference: string, registryAuth: string, onProgress?: (line: string) => void, signal?: AbortSignal): Promise<string> {
+    const colon = reference.lastIndexOf(':');
+    const response = await this.stream('POST', `/images/${encodeURIComponent(reference.slice(0, colon))}/push`, {
+      query: { tag: reference.slice(colon + 1) },
+      headers: { 'X-Registry-Auth': registryAuth },
+      ...(signal === undefined ? {} : { signal }),
+    });
+    const parser = response.pipe(new JsonLinesParser());
+    let digest: string | undefined;
+    let lastStatus = '';
+    for await (const record of parser as AsyncIterable<{ status?: string; id?: string; error?: string; errorDetail?: { message?: string }; aux?: { Digest?: string } }>) {
+      if (record.error !== undefined || record.errorDetail !== undefined) {
+        throw new DockerError(500, record.errorDetail?.message ?? record.error ?? 'Image push failed');
+      }
+      // Docker's own image store ends with an `aux` record; the containerd one only says the digest in its last status line.
+      digest = record.aux?.Digest ?? /: digest: (sha256:[0-9a-f]{64}) /.exec(record.status ?? '')?.[1] ?? digest;
+      const line = `${record.id === undefined ? '' : `${record.id}: `}${record.status ?? ''}`;
+      if (record.status !== undefined && !/^(Pushing|Preparing|Waiting)/.test(record.status) && line !== lastStatus) {
+        onProgress?.(line);
+        lastStatus = line;
+      }
+    }
+    if (digest === undefined) throw new DockerError(500, `The registry did not confirm ${reference} with a digest`);
+    return digest;
   }
 
   /** An image (with its layers) as the tar stream `docker save` writes. */

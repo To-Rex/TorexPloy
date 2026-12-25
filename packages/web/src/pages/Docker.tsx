@@ -16,8 +16,8 @@ export function DockerPage() {
   usePageMeta([{ label: m.docker.title }]);
   const bootstrap = useBootstrap();
   const { servers, list, chosen, choose } = useChosenServer();
-  // The panel's own server holds every team's containers: only the instance administrator sees it.
-  const visible = list.filter((server) => server.kind !== 'local' || bootstrap.data?.user?.isInstanceAdmin === true);
+  // The panel's own server holds every team's containers: only the instance administrator sees it. A cluster has no Docker to list.
+  const visible = list.filter((server) => server.kind !== 'kubernetes' && (server.kind !== 'local' || bootstrap.data?.user?.isInstanceAdmin === true));
   const current = visible.find((server) => server.id === chosen?.id) ?? visible[0];
   return (
     <div className="page">

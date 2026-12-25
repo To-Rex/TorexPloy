@@ -13,7 +13,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { api, ApiError } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useGithub, useGitProviders, useRole, useServers } from '../../lib/queries.ts';
+import { keys, useGithub, useGitProviders, useRole, useDockerServers } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 
 type SourceKind = 'raw' | 'github' | 'gitlab' | 'bitbucket' | 'git';
@@ -30,7 +30,7 @@ export function NewComposeDialog({ projectId, open, onClose }: { projectId: stri
   const navigate = useNavigate();
   const github = useGithub();
   const providers = useGitProviders();
-  const servers = useServers();
+  const servers = useDockerServers();
   const role = useRole();
   const admin = role !== null && roleAtLeast(role, 'admin');
   const installations = github.data?.installations ?? [];

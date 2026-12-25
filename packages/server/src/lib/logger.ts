@@ -35,6 +35,10 @@ const REDACTED_KEYS = [
   'clientsecret',
   'client_secret',
   'signature',
+  'kubeconfig',
+  'clientkey',
+  'clientcert',
+  'k3stoken',
 ];
 
 export type LogContext = Record<string, unknown>;

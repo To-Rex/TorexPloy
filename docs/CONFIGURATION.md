@@ -29,6 +29,8 @@ Kundalik sozlamalarning deyarli hammasi panelning oʻzida (**Sozlamalar**). Bu s
 | `PLOY_BUILD_TIMEOUT_MINUTES` | `30` | Bitta build uchun vaqt chegarasi |
 | `PLOY_DRAIN_SECONDS` | `10` | Eski versiya trafikni yakunlashi uchun vaqt |
 | `PLOY_FAILOVER_MINUTES` | `5` | Server shuncha daqiqa javob bermasa, ilovalari zaxira serverga koʻchadi (kamida 2). `install.sh` ga ham shu nom bilan beriladi |
+| `PLOY_K3S_VERSION` | `v1.37.4+k3s1` | Panel mashinaga oʻrnatadigan va klasterga qoʻshiladigan mashinalarga qoʻyadigan k3s versiyasi |
+| `PLOY_KUBE_ALLOW_LOCAL` | `false` | `kubeconfig`dagi manzil panel turgan mashinaning oʻzi (`127.0.0.1`) boʻlishiga ruxsat. Faqat sinov uchun |
 | `PLOY_PROXY_IMAGE` | `caddy:2.11-alpine` | Proxy image’i |
 | `PLOY_LOG_LEVEL` | `info` (prod), `debug` (dev) | Log darajasi |
 | `PLOY_TIMEZONE` | `Asia/Tashkent` | Instansiya vaqt zonasining boshlangʻich qiymati (birinchi ishga tushishda bazaga yoziladi); keyin Sozlamalar’da oʻzgartiriladi |

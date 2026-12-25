@@ -86,6 +86,9 @@ export function isAppError(value: unknown): value is AppError {
   return value instanceof AppError;
 }
 
+/** What the panel answers an error with: the status of its code. Not `error.status`, where a `KubeError` keeps what the cluster answered: a cluster's 401 is not the panel's. */
+export const httpStatus = (error: AppError): number => STATUS[error.code];
+
 /**
  * A stable, translatable reason code for a failure: the explicit
  * `params.reason` when the thrower set one, else derived from the error type.

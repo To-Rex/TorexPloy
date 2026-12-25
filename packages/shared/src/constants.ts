@@ -78,7 +78,8 @@ export function roleAtLeast(role: TeamRole, required: TeamRole): boolean {
   return roleRank(role) >= roleRank(required);
 }
 
-export const SERVER_KINDS = ['local', 'ssh'] as const;
+/** `kubernetes`: a cluster, either one somebody runs (a pasted kubeconfig) or k3s the panel installed on a machine over SSH. */
+export const SERVER_KINDS = ['local', 'ssh', 'kubernetes'] as const;
 export type ServerKind = (typeof SERVER_KINDS)[number];
 
 export const SERVER_STATUSES = ['pending', 'connecting', 'ready', 'error', 'offline'] as const;
@@ -306,6 +307,10 @@ export const LIMITS = {
   uploadFilesMax: 50_000,
   /** The name an upload is shown under (the zip file's or the folder's). */
   uploadNameMax: 200,
+  /** A pasted kubeconfig, certificates included. */
+  kubeconfigMax: 256 * 1024,
+  /** The most replicas the autoscaler of a cluster may run. */
+  autoscaleMax: 50,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -320,6 +325,9 @@ const DOCKER_HUB_ALIASES = ['index.docker.io', 'registry-1.docker.io', 'registry
 
 /** A registry host with an optional port: `ghcr.io`, `localhost:5000`, `10.0.0.5:5000`. */
 export const REGISTRY_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?$/;
+
+/** Where images go inside a registry (`team/apps`): lowercase path components, as in an image reference. */
+export const REGISTRY_REPOSITORY_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/;
 
 /**
  * A registry address as Docker names it: lowercase, without a scheme, a

@@ -3,6 +3,7 @@
  */
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
@@ -25,6 +26,7 @@ import {
   uploadQuerySchema,
   type ContainerDto,
   type SourceInput,
+  type ValidationIssue,
   type VariablesDto,
 } from '@ploy/shared';
 import { previewBuildPlan } from '../../build/plan.ts';
@@ -35,17 +37,21 @@ import { pruneUploads, receiveUpload, uploadName } from '../../deploy/uploads.ts
 import { generateDomain } from '../../domains/generate.ts';
 import { logPath, readLog, removeLog } from '../../deploy/logs.ts';
 import { appVolume } from '../../docker/naming.ts';
+import { isCluster, refusal } from '../../kube/pods.ts';
 import { generateToken } from '../../lib/crypto.ts';
 import { CronError, nextRunFor } from '../../lib/cron.ts';
-import { AppError, notFound } from '../../lib/errors.ts';
+import { AppError, badRequest, isAppError, notFound } from '../../lib/errors.ts';
 import { generateKeyPair } from '../../servers/ssh.ts';
 import type { ApplicationPatch, ApplicationRecord } from '../../store/index.ts';
 import { audit, body, logWindow, query, requestOrigin, requireTeam, type Ctx, type Env } from '../core.ts';
-import { applicationDto, cronJobDto, cronRunDto, deploymentDto, domainDto, linkDto, teamCronJobDto, volumeDto } from '../dto.ts';
+import { applicationDto, cronJobDto, cronRunDto, deploymentDto, domainDto, linkDto, serverDto, teamCronJobDto, volumeDto } from '../dto.ts';
 import { loadProject } from './projects.ts';
 import { rangeQuery } from './servers.ts';
 
 type Role = 'viewer' | 'developer' | 'admin';
+
+/** A cluster replaces pods by itself, so the ones whose log is followed are listed again this often. */
+const POD_LIST_MS = 10_000;
 
 export function loadApp(ctx: Context, c: Ctx, role: Role, id: string = c.req.param('id')!): ApplicationRecord {
   const auth = requireTeam(c, role);
@@ -118,6 +124,13 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
     const input = await body(c, createApplicationSchema);
     const server = stores.servers.getForTeam(auth.teamId, input.serverId);
     if (server === undefined) throw new AppError('validation_failed', 'Unknown server', { issues: [{ path: 'serverId', code: 'custom', message: 'Unknown server' }] });
+    if (server.kind === 'kubernetes') {
+      // What a cluster cannot run is said here, before there is a row whose first deployment would fail.
+      if (server.status !== 'ready') throw refusal('serverId', 'The cluster is not ready', server.statusReason ?? 'server_not_ready');
+      const builds = input.source.type === 'image' ? 'ok' : serverDto(ctx, server).kubernetes?.builds;
+      if (builds === 'registry_missing') throw refusal('serverId', 'Connect a registry to the cluster first: an image built from source reaches it through one', 'kube_registry_missing');
+      if (builds === 'arch_mismatch') throw refusal('serverId', 'No node of the cluster has the architecture images are built for', 'kube_arch_mismatch');
+    }
 
     const source = sourceColumns(auth.teamId, input.source);
     if (input.build?.buildType !== undefined) requireBuilder(input.build.buildType);
@@ -177,6 +190,21 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
     }
     // Switching to another source or kind turns previews off rather than failing the edit.
     if (!previewable && application.previewsEnabled && patch.previewsEnabled === undefined) patch.previewsEnabled = false;
+    const server = stores.servers.get(application.serverId);
+    // Scaling by load is a cluster's: it needs the metrics API there, and room above the replicas that always run.
+    const autoscaleMax = patch.autoscaleMax === undefined ? application.autoscaleMax : patch.autoscaleMax;
+    if (autoscaleMax !== null && (patch.autoscaleMax !== undefined || patch.replicas !== undefined)) {
+      if (server?.kind !== 'kubernetes') throw refusal('autoscaleMax', 'Only an application on a Kubernetes cluster scales by itself', 'not_kubernetes');
+      if (patch.autoscaleMax !== undefined && server.kubeInfo?.metrics !== true) throw refusal('autoscaleMax', 'The cluster has no metrics API to scale by', 'kube_metrics_missing');
+      const replicas = patch.replicas ?? application.replicas;
+      if (autoscaleMax <= replicas) {
+        const issue: ValidationIssue =
+          patch.autoscaleMax !== undefined
+            ? { path: 'autoscaleMax', code: 'too_small', message: 'The most replicas must be above the replicas that always run', params: { origin: 'number', minimum: replicas + 1 } }
+            : { path: 'replicas', code: 'too_big', message: 'The replicas must stay below the most the load may bring up', params: { origin: 'number', maximum: autoscaleMax - 1 } };
+        throw new AppError('validation_failed', issue.message, { issues: [issue] });
+      }
+    }
     if (patch.replicas !== undefined && patch.replicas > 1 && stores.volumes.listForApplication(application.id).length > 0 && application.strategy === 'recreate') {
       // Allowed, but the UI warns; nothing to enforce here.
     }
@@ -287,6 +315,7 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
         stack.map((container, replica): ContainerDto => ({
           replica,
           name: container.name,
+          node: null,
           service: container.service,
           state: container.state,
           health: container.health,
@@ -297,6 +326,15 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
         })),
       );
     }
+    if (isCluster(stores, application.serverId)) {
+      // The dashboard asks every few seconds: a cluster that does not answer has nothing to show, which is no failure of the panel's.
+      return c.json(
+        await ctx.kube.pods.containers(application).catch((error: unknown) => {
+          if (isAppError(error) && error.code === 'server_unreachable') return [];
+          throw error;
+        }),
+      );
+    }
     const active = application.activeDeploymentId === null ? undefined : stores.deployments.get(application.activeDeploymentId);
     const names = active?.containers ?? [];
     if (names.length === 0) return c.json([]);
@@ -304,11 +342,12 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
     const containers: ContainerDto[] = await Promise.all(
       names.map(async (name, replica) => {
         const inspect = await docker.inspectContainer(name);
-        if (inspect === null) return { replica, name, service: null, state: 'missing', health: null, startedAt: null, restartCount: 0, exitCode: null, oomKilled: false };
+        if (inspect === null) return { replica, name, node: null, service: null, state: 'missing', health: null, startedAt: null, restartCount: 0, exitCode: null, oomKilled: false };
         const running = inspect.State.Running;
         return {
           replica,
           name,
+          node: null,
           service: null,
           state: inspect.State.Status,
           health: inspect.State.Health?.Status ?? null,
@@ -476,6 +515,7 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
 
   app.post('/api/applications/:id/volumes', async (c) => {
     const application = loadApp(ctx, c, 'developer');
+    if (isCluster(stores, application.serverId)) throw badRequest('An application on a Kubernetes cluster has no volumes: what it writes does not outlive its pods', { reason: 'kubernetes' });
     const input = await body(c, createVolumeSchema);
     const existing = stores.volumes.listForApplication(application.id);
     if (existing.some((volume) => volume.name === input.name || volume.mountPath === input.mountPath)) {
@@ -562,6 +602,7 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
 
   app.post('/api/applications/:id/cron', async (c) => {
     const application = loadApp(ctx, c, 'developer');
+    if (isCluster(stores, application.serverId)) throw badRequest('Scheduled jobs run on Docker servers only', { reason: 'kubernetes' });
     const input = await body(c, createCronJobSchema);
     const nextRunAt = cronSchedule(ctx, input.schedule);
     const job = stores.cron.create({
@@ -606,7 +647,8 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
   });
 
   app.post('/api/applications/:id/cron/:cronId/run', (c) => {
-    const { job } = loadCron(c, 'developer');
+    const { application, job } = loadCron(c, 'developer');
+    if (isCluster(stores, application.serverId)) throw badRequest('Scheduled jobs run on Docker servers only', { reason: 'kubernetes' });
     const run = ctx.cron.start(job, 'manual');
     audit(ctx, c, 'cron.run', { type: 'cron', id: job.id, name: job.name });
     return c.json(cronRunDto(run), 202);
@@ -647,35 +689,72 @@ export function registerApplicationRoutes(app: Hono<Env>, ctx: Context): void {
     // Compose: every container of the stack, labelled with its service (optionally just one service).
     const wanted = c.req.query('service');
     const stack = application.kind === 'compose' ? (await ctx.compose.containers(application)).filter((container) => wanted === undefined || container.service === wanted) : null;
-    const containers = stack === null ? (active?.containers ?? []) : stack.map((container) => container.name);
+    // On a cluster the live pods stand where the containers do; one that does not answer shows none until the next listing.
+    const cluster = isCluster(stores, application.serverId);
+    const listPods = (): Promise<string[]> => ctx.kube.pods.list(application).then((pods) => pods.map((pod) => pod.name), () => []);
+    const containers = cluster ? await listPods() : stack === null ? (active?.containers ?? []) : stack.map((container) => container.name);
     const sources = stack === null ? null : stack.map((container) => container.service);
-    const docker = await ctx.connections.docker(application.serverId);
+    const docker = cluster ? null : await ctx.connections.docker(application.serverId);
     return streamSSE(c, async (stream) => {
       const controller = new AbortController();
+      const { signal } = controller;
       stream.onAbort(() => controller.abort());
       await stream.writeSSE({ event: 'meta', data: JSON.stringify({ deploymentId: active?.id ?? null, replicas: containers.length, sources }) });
       let seq = 0;
-      const follows = containers.map(async (name, replica) => {
-        try {
-          const output = await docker.containerLogs(name, { follow: true, tail, timestamps: true, ...(since === undefined ? {} : { since }), signal: controller.signal });
-          for await (const chunk of output as AsyncIterable<{ stream: 'stdout' | 'stderr'; text: string }>) {
-            for (const raw of chunk.text.split('\n')) {
-              if (raw.length === 0) continue;
-              const space = raw.indexOf(' ');
-              const t = Date.parse(raw.slice(0, space));
-              seq += 1;
-              await stream.writeSSE({
-                event: 'line',
-                data: JSON.stringify({ seq, t: Number.isNaN(t) ? Date.now() : t, stream: chunk.stream, text: Number.isNaN(t) ? raw : raw.slice(space + 1), replica, ...(sources === null ? {} : { source: sources[replica] }) }),
-              });
-            }
-          }
-        } catch {
-          // Container gone or client disconnected.
+      /** A piece of output as `line` events. Answers the time its last line began with. */
+      const emit = async (chunk: { stream: 'stdout' | 'stderr'; text: string }, replica: number): Promise<string | undefined> => {
+        let stamp: string | undefined;
+        for (const raw of chunk.text.split('\n')) {
+          if (raw.length === 0) continue;
+          const space = raw.indexOf(' ');
+          const t = Date.parse(raw.slice(0, space));
+          if (!Number.isNaN(t)) stamp = raw.slice(0, space);
+          seq += 1;
+          await stream.writeSSE({
+            event: 'line',
+            data: JSON.stringify({ seq, t: Number.isNaN(t) ? Date.now() : t, stream: chunk.stream, text: Number.isNaN(t) ? raw : raw.slice(space + 1), replica, ...(sources === null ? {} : { source: sources[replica] }) }),
+          });
         }
-      });
+        return stamp;
+      };
       const keepAlive = setInterval(() => void stream.writeSSE({ event: 'ping', data: '' }).catch(() => controller.abort()), 25_000);
-      await Promise.race([Promise.all(follows), new Promise((resolve) => controller.signal.addEventListener('abort', resolve, { once: true }))]);
+      if (docker !== null) {
+        const follows = containers.map(async (name, replica) => {
+          try {
+            const output = await docker.containerLogs(name, { follow: true, tail, timestamps: true, ...(since === undefined ? {} : { since }), signal });
+            for await (const chunk of output as AsyncIterable<{ stream: 'stdout' | 'stderr'; text: string }>) await emit(chunk, replica);
+          } catch {
+            // Container gone or client disconnected.
+          }
+        });
+        await Promise.race([Promise.all(follows), new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))]);
+      } else {
+        /** Every pod seen: its place among the live ones, whether its log is being read, and the time its last line began with. */
+        const pods = new Map<string, { replica: number; open: boolean; last: string | undefined }>();
+        let names = containers;
+        while (!signal.aborted) {
+          for (const [name, pod] of pods) if (!pod.open && !names.includes(name)) pods.delete(name);
+          names.forEach((name, replica) => {
+            const pod = pods.get(name) ?? { replica, open: false, last: undefined };
+            pod.replica = replica;
+            pods.set(name, pod);
+            if (pod.open) return;
+            pod.open = true;
+            void (async () => {
+              try {
+                // A stream that ended while its pod lives (a broken connection, a container that started again) goes on after its last line.
+                const window = pod.last !== undefined ? { sinceTime: pod.last } : since === undefined ? {} : { since };
+                for await (const chunk of ctx.kube.pods.logs(application, name, { follow: true, tail, ...window, signal })) pod.last = (await emit(chunk, pod.replica)) ?? pod.last;
+              } catch {
+                // The cluster stopped answering or the client disconnected.
+              }
+              pod.open = false;
+            })();
+          });
+          await sleep(POD_LIST_MS, undefined, { signal }).catch(() => undefined);
+          if (!signal.aborted) names = await listPods();
+        }
+      }
       clearInterval(keepAlive);
       await stream.writeSSE({ event: 'end', data: '{}' }).catch(() => undefined);
     });

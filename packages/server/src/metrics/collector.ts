@@ -5,7 +5,8 @@
  * sample per running platform container. Container samples are summed per
  * application (across replicas) or service. CPU and network rates are derived
  * from consecutive cumulative counters, which is why the Engine API's
- * `one-shot` mode (no built-in 1s wait) is enough.
+ * `one-shot` mode (no built-in 1s wait) is enough. A cluster's applications
+ * are sampled through its metrics API instead.
  */
 import { METRIC_RANGE_WINDOWS } from '@ploy/shared';
 import type { Context } from '../context.ts';
@@ -69,6 +70,12 @@ export class MetricsCollector {
         diskTotal: host.reading.diskTotal,
         load1: host.reading.load1,
       });
+    }
+
+    if (server.kind === 'kubernetes') {
+      // A cluster measures its pods itself: one answer, already summed per application.
+      stores.metrics.insertApps(await this.ctx.kube.pods.sample(server));
+      return;
     }
 
     const docker = await this.ctx.connections.docker(serverId);

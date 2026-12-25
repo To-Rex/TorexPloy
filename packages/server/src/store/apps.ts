@@ -191,6 +191,8 @@ export interface ApplicationRecord {
   systemPackages: string | null;
   port: number | null;
   replicas: number;
+  /** On a cluster: replicas grow with the load up to this many (`replicas` is the fewest); null keeps them fixed. */
+  autoscaleMax: number | null;
   cpuLimit: number | null;
   memoryLimitMb: number | null;
   healthCheckPath: string | null;
@@ -261,6 +263,7 @@ function mapApplication(row: Row): ApplicationRecord {
     systemPackages: strOrNull(row.system_packages),
     port: numOrNull(row.port),
     replicas: num(row.replicas),
+    autoscaleMax: numOrNull(row.autoscale_max),
     cpuLimit: numOrNull(row.cpu_limit),
     memoryLimitMb: numOrNull(row.memory_limit_mb),
     healthCheckPath: strOrNull(row.health_check_path),
@@ -317,6 +320,7 @@ const APP_COLUMNS = {
   systemPackages: { column: 'system_packages', config: true },
   port: { column: 'port', config: true },
   replicas: { column: 'replicas', config: true },
+  autoscaleMax: { column: 'autoscale_max', config: true },
   cpuLimit: { column: 'cpu_limit', config: true },
   memoryLimitMb: { column: 'memory_limit_mb', config: true },
   healthCheckPath: { column: 'health_check_path', config: true },

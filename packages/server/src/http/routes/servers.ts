@@ -1,12 +1,24 @@
 /**
- * Servers: the shared local host plus a team's SSH servers.
+ * Servers: the shared local host plus a team's SSH servers and Kubernetes clusters.
  */
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { createServerSchema, METRIC_RANGE_WINDOWS, METRIC_RANGES, updateServerSchema, type DockerDiskUsageDto, type ProxyOverviewDto, type ServerContainerDto } from '@ploy/shared';
+import {
+  addKubeNodeSchema,
+  createK3sServerSchema,
+  createKubeServerSchema,
+  createServerSchema,
+  METRIC_RANGE_WINDOWS,
+  METRIC_RANGES,
+  updateServerSchema,
+  type DockerDiskUsageDto,
+  type ProxyOverviewDto,
+  type ServerContainerDto,
+} from '@ploy/shared';
 import type { Context } from '../../context.ts';
 import type { ContainerSummary } from '../../docker/client.ts';
 import { LABEL_APP, LABEL_MANAGED, LABEL_ROLE, LABEL_SERVICE, PROXY_CONTAINER } from '../../docker/naming.ts';
+import { goArch } from '../../kube/names.ts';
 import { AppError, errorMessage, forbidden, notFound } from '../../lib/errors.ts';
 import type { ServerRecord } from '../../store/index.ts';
 import { audit, body, query, requireTeam, type Ctx, type Env } from '../core.ts';
@@ -39,34 +51,88 @@ export function registerServerRoutes(app: Hono<Env>, ctx: Context): void {
     return c.json(serverDto(ctx, server), 201);
   });
 
+  // A cluster somebody else runs. The kubeconfig is kept sealed and is never answered, logged or audited.
+  app.post('/api/servers/kubernetes', async (c) => {
+    const auth = requireTeam(c, 'admin');
+    const server = ctx.servers.createKube(auth.teamId, await body(c, createKubeServerSchema));
+    audit(ctx, c, 'server.created', { type: 'server', id: server.id, name: server.name }, { kind: 'kubernetes' });
+    return c.json(serverDto(ctx, server), 201);
+  });
+
+  // A cluster the panel installs itself: k3s on a machine reached over SSH.
+  app.post('/api/servers/k3s', async (c) => {
+    const auth = requireTeam(c, 'admin');
+    const input = await body(c, createK3sServerSchema);
+    const server = await ctx.servers.createK3s(auth.teamId, input);
+    audit(ctx, c, 'server.created', { type: 'server', id: server.id, name: server.name }, { kind: 'k3s', host: server.host, auth: input.auth.method });
+    return c.json(serverDto(ctx, server), 201);
+  });
+
   app.get('/api/servers/:id', (c) => c.json(serverDto(ctx, load(c, false))));
+
+  /** What only a Docker server can do or be, asked of a cluster. */
+  const dockerOnly = (): AppError => new AppError('bad_request', 'A Kubernetes cluster cannot do this', { params: { reason: 'kubernetes' } });
 
   app.patch('/api/servers/:id', async (c) => {
     const server = load(c, true);
-    const { auth: credentials, ...input } = await body(c, updateServerSchema);
-    if (server.kind === 'local' && (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined)) {
-      throw forbidden('The local server has no connection settings');
+    const { auth: credentials, kubeconfig, registryId, registryRepository, address, ...input } = await body(c, updateServerSchema);
+    const cluster = server.kind === 'kubernetes';
+    const machine = input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined;
+    if (server.kind === 'local' && machine) throw forbidden('The local server has no connection settings');
+    // Every refusal comes before the first change: a refused edit leaves the row as it was.
+    if (cluster && (input.standbyServerId !== undefined || input.standbyData !== undefined)) throw dockerOnly();
+    if (cluster && server.kubeInstall === null && machine) throw new AppError('bad_request', 'A cluster added by its kubeconfig has no machine to sign in to');
+    if (!cluster && (kubeconfig !== undefined || registryId !== undefined || registryRepository !== undefined || address !== undefined)) {
+      throw new AppError('bad_request', 'Only a Kubernetes cluster has these settings');
     }
     for (const other of [input.buildServerId, input.standbyServerId]) {
-      if (other != null && (other === server.id || stores.servers.getForTeam(requireTeam(c).teamId, other) === undefined)) throw notFound('Server');
+      if (other == null) continue;
+      const target = other === server.id ? undefined : stores.servers.getForTeam(requireTeam(c).teamId, other);
+      if (target === undefined) throw notFound('Server');
+      if (target.kind === 'kubernetes') throw dockerOnly();
+      // Known on both sides and found on no node: what is built there could not run here.
+      const arch = target.dockerInfo?.arch;
+      const nodes = server.kubeInfo?.nodes ?? [];
+      if (cluster && arch !== undefined && nodes.length > 0 && !nodes.some((node) => node.arch === goArch(arch))) {
+        throw new AppError('bad_request', `No node of this cluster has the architecture of ${target.name} (${arch})`, { params: { reason: 'kube_arch_mismatch' } });
+      }
     }
+    const registry = registryId === undefined ? server.registryId : registryId;
+    const repository = registryRepository === undefined ? server.registryRepository : registryRepository;
+    if (registryId !== undefined || registryRepository !== undefined) {
+      if ((registry === null) !== (repository === null)) {
+        const message = 'A registry and the repository inside it are set together';
+        throw new AppError('validation_failed', message, { issues: [{ path: registry === null ? 'registryId' : 'registryRepository', code: 'custom', message }] });
+      }
+      const found = registry === null ? undefined : stores.registries.getForTeam(requireTeam(c).teamId, registry);
+      if (registry !== null && found === undefined) throw notFound('Registry');
+      // The nodes pull from it themselves, and to each of them "this machine" is another one.
+      if (found !== undefined && /^(localhost|.+\.localhost|127(\.\d+){3})(:\d+)?$/.test(found.serverAddress)) {
+        throw new AppError('bad_request', 'The nodes of a cluster cannot pull from a registry on the panel\'s own machine', { params: { reason: 'registry_local' } });
+      }
+    }
+    // It answers a kubeconfig the platform cannot use before anything is stored.
+    if (kubeconfig !== undefined) await ctx.servers.setKubeconfig(server, kubeconfig);
     stores.servers.update(server.id, input);
+    if (registryId !== undefined || registryRepository !== undefined) stores.servers.setRegistry(server.id, registry, repository);
+    if (address !== undefined) await ctx.servers.setAddress(server, address);
     if (input.standbyServerId !== undefined || input.standbyData !== undefined) ctx.failover.reconsider(server.id);
     if (input.standbyServerId !== undefined) void ctx.liveCopies.tick();
     if (server.kind === 'local' && input.standbyServerId !== undefined) void ctx.panelStandby.tick().catch((error: unknown) => ctx.logger.warn('The standby panel could not be set up', { error: errorMessage(error) }));
     // A new name or build server must not cut what is running there.
-    if (input.host !== undefined || input.port !== undefined || input.username !== undefined || credentials !== undefined) await ctx.connections.invalidate(server.id);
+    if (machine) await ctx.connections.invalidate(server.id);
     if (credentials !== undefined) await ctx.servers.setCredentials(server.id, credentials);
-    audit(ctx, c, 'server.updated', { type: 'server', id: server.id, name: input.name ?? server.name }, credentials === undefined ? {} : { auth: credentials.method });
+    audit(ctx, c, 'server.updated', { type: 'server', id: server.id, name: input.name ?? server.name }, credentials !== undefined ? { auth: credentials.method } : kubeconfig !== undefined ? { auth: 'kubeconfig' } : {});
     return c.json(serverDto(ctx, stores.servers.get(server.id)!));
   });
 
   app.delete('/api/servers/:id', async (c) => {
     const server = load(c, true);
-    await ctx.servers.remove(server);
+    const cleaned = await ctx.servers.remove(server);
     ctx.reconciler.unwatch(server.id);
-    audit(ctx, c, 'server.deleted', { type: 'server', id: server.id, name: server.name });
-    return c.json({ ok: true });
+    audit(ctx, c, 'server.deleted', { type: 'server', id: server.id, name: server.name }, server.kind === 'kubernetes' ? { cleaned } : {});
+    // `cleaned: false`: a cluster that did not answer, or was not this row's, keeps what the platform put there.
+    return c.json({ ok: true, cleaned });
   });
 
   app.post('/api/servers/:id/verify', async (c) => {
@@ -79,10 +145,44 @@ export function registerServerRoutes(app: Hono<Env>, ctx: Context): void {
 
   app.post('/api/servers/:id/install-docker', async (c) => {
     const server = load(c, true);
+    if (server.kind === 'kubernetes') throw new AppError('bad_request', 'A Kubernetes cluster has no Docker', { params: { reason: 'not_docker' } });
     audit(ctx, c, 'server.docker_install', { type: 'server', id: server.id, name: server.name });
     const result = await ctx.servers.installDocker(server.id);
     const verified = result.ok ? await ctx.servers.verify(server.id) : stores.servers.get(server.id)!;
     return c.json({ ok: result.ok, output: result.output, server: serverDto(ctx, verified) });
+  });
+
+  // Blocks like `install-docker`: the installer takes minutes, and the answer is how it ended.
+  app.post('/api/servers/:id/install-k3s', async (c) => {
+    const server = load(c, true);
+    const result = await ctx.servers.installK3s(server.id);
+    audit(ctx, c, 'server.k3s_install', { type: 'server', id: server.id, name: server.name }, { ok: result.ok });
+    return c.json({ ok: result.ok, output: result.output, server: serverDto(ctx, stores.servers.get(server.id)!) });
+  });
+
+  // For a panel restored on a new machine: the cluster still carries the mark of the old one.
+  app.post('/api/servers/:id/take-over', async (c) => {
+    const server = load(c, true);
+    const taken = await ctx.servers.takeOver(server);
+    audit(ctx, c, 'server.taken_over', { type: 'server', id: server.id, name: server.name }, { status: taken.status });
+    return c.json(serverDto(ctx, taken));
+  });
+
+  app.post('/api/servers/:id/nodes', async (c) => {
+    const server = load(c, true);
+    const input = await body(c, addKubeNodeSchema);
+    const result = await ctx.servers.addNode(server, input);
+    // After the attempt: one that was refused outright changed nothing. The password or key is not part of it.
+    audit(ctx, c, 'server.node_added', { type: 'server', id: server.id, name: server.name }, { host: input.host, ok: result.ok });
+    return c.json({ ...result, server: serverDto(ctx, stores.servers.get(server.id)!) });
+  });
+
+  app.delete('/api/servers/:id/nodes/:name', async (c) => {
+    const server = load(c, true);
+    const name = c.req.param('name');
+    await ctx.servers.removeNode(server, name);
+    audit(ctx, c, 'server.node_removed', { type: 'server', id: server.id, name: server.name }, { node: name });
+    return c.json({ ok: true });
   });
 
   app.get('/api/servers/:id/metrics', (c) => {

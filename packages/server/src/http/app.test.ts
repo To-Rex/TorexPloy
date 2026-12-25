@@ -46,6 +46,7 @@ import {
 import { logPath } from '../deploy/logs.ts';
 import { uploadPath, uploadsDir } from '../deploy/uploads.ts';
 import { imageRepository } from '../docker/naming.ts';
+import { KubeError } from '../kube/client.ts';
 import type { AppConfig } from '../lib/config.ts';
 import { generateToken, hmac } from '../lib/crypto.ts';
 import { runProcessOrThrow } from '../lib/process.ts';
@@ -692,6 +693,22 @@ test('DNS accounts: only admins see them, a token is tried before it is kept and
     assert.equal((await h.call(h.tokens.rival, 'DELETE', `/api/dns-accounts/${created.body.id}`)).status, 404, 'not of another team');
     assert.equal((await h.call(h.tokens.owner, 'DELETE', `/api/dns-accounts/${created.body.id}`)).status, 200);
     assert.equal(h.ctx.stores.dnsAccounts.listAll().length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a cluster that turns the panel away is a server out of reach, never the panel\'s own 401', async () => {
+  const h = await harness();
+  try {
+    // What the API client throws when a cluster answers 401, on its way out of a route.
+    h.ctx.stores.servers.listForTeam = () => {
+      throw new KubeError('server_unreachable', 'Unauthorized', 'kube_unauthorized', 401);
+    };
+    const refused = await h.call<ApiErrorBody>(h.tokens.owner, 'GET', '/api/servers');
+    assert.equal(refused.status, 502);
+    assert.equal(refused.body.error.code, 'server_unreachable');
+    assert.deepEqual(refused.body.error.params, { reason: 'kube_unauthorized' });
   } finally {
     await h.close();
   }

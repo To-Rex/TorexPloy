@@ -30,14 +30,17 @@ export function authPayload(form: AuthForm): ServerAuthInput | undefined {
   }
 }
 
-/** The credential chooser shared by "Add server" and "Edit connection". */
-export function ServerAuthFields({ form, onChange, errors, editing }: { form: AuthForm; onChange: (next: AuthForm) => void; errors: Record<string, string>; editing: boolean }) {
+/**
+ * The credential chooser shared by "Add server" and "Edit connection".
+ * `once`: a machine the panel signs in to a single time and keeps nothing of (a node joining a cluster), so there is no key to add by hand.
+ */
+export function ServerAuthFields({ form, onChange, errors, editing, once = false }: { form: AuthForm; onChange: (next: AuthForm) => void; errors: Record<string, string>; editing: boolean; once?: boolean }) {
   const { m } = useI18n();
   const options: { value: AuthMethod; label: string; icon?: ReactNode }[] = [
     ...(editing ? [{ value: 'keep' as const, label: m.servers.authKeep }] : []),
     { value: 'password', label: m.servers.authPassword, icon: <Lock /> },
     { value: 'privateKey', label: m.servers.authPrivateKey, icon: <KeyRound /> },
-    ...(editing ? [] : [{ value: 'key' as const, label: m.servers.authManual, icon: <SquareTerminal /> }]),
+    ...(editing || once ? [] : [{ value: 'key' as const, label: m.servers.authManual, icon: <SquareTerminal /> }]),
   ];
   return (
     <>
@@ -46,13 +49,13 @@ export function ServerAuthFields({ form, onChange, errors, editing }: { form: Au
         <Segmented label={m.servers.auth} value={form.method} onChange={(method) => onChange({ ...form, method })} options={options} />
       </div>
       {form.method === 'password' && (
-        <Field label={m.servers.password} hint={m.servers.passwordHint} error={errors['auth.password']}>
+        <Field label={m.servers.password} hint={once ? m.kube.nodes.passwordHint : m.servers.passwordHint} error={errors['auth.password']}>
           <Input type="password" autoComplete="new-password" value={form.password} onChange={(event) => onChange({ ...form, password: event.target.value })} />
         </Field>
       )}
       {form.method === 'privateKey' && (
         <>
-          <Field label={m.servers.privateKey} hint={m.servers.privateKeyHint} error={errors['auth.privateKey']}>
+          <Field label={m.servers.privateKey} hint={once ? m.kube.nodes.privateKeyHint : m.servers.privateKeyHint} error={errors['auth.privateKey']}>
             <Textarea
               mono
               rows={6}

@@ -29,11 +29,15 @@ import { ResourceAlerts } from './metrics/alerts.ts';
 import { MetricsCollector } from './metrics/collector.ts';
 import { Notifier } from './notifications/notifier.ts';
 import { PreviewManager } from './previews/manager.ts';
+import { KubeClusters } from './kube/cluster.ts';
+import { KubePods } from './kube/pods.ts';
+import { KubeProxy } from './kube/proxy.ts';
+import { KubeWorkloads } from './kube/workloads.ts';
 import { ProxyManager } from './proxy/manager.ts';
 import { EventBus } from './realtime/bus.ts';
 import { ConnectionManager } from './servers/connections.ts';
 import { Failover } from './servers/failover.ts';
-import { PanelStandby, standBy } from './servers/standby.ts';
+import { PanelStandby, installationId, standBy } from './servers/standby.ts';
 import { ServerManager } from './servers/manager.ts';
 import { clearLeftSessions } from './servers/ssh.ts';
 import { LiveCopies } from './services/live-copy.ts';
@@ -60,12 +64,20 @@ export async function createContext(overrides: Parameters<typeof loadConfig>[1] 
   stores.settings.seedPlatform({ timezone: config.timezone });
   const bus = new EventBus();
   const connections = new ConnectionManager(config, stores, secrets, logger);
-  const proxy = new ProxyManager(config, stores, connections, logger);
+  const kubeDeps = { stores, connections, config, logger };
+  const kubeProxy = new KubeProxy({ ...kubeDeps, installation: installationId(config.dataDir) });
+  const kube = {
+    workloads: new KubeWorkloads(kubeDeps),
+    pods: new KubePods(kubeDeps),
+    proxy: kubeProxy,
+    clusters: new KubeClusters({ ...kubeDeps, secrets, bus, proxy: kubeProxy, ensureProxy: async (serverId) => void (await proxy.ensureProxy(serverId)) }),
+  };
+  const proxy = new ProxyManager(config, stores, connections, logger, kube);
   // Which builder CLIs this control plane has (nixpacks, railpack, pack) decides what the dashboard offers.
   logger.debug('Builders available', { builders: await detectBuilders() });
 
   // Collaborators reference each other through the context, so it is assembled in two steps.
-  const ctx = { config, logger, stores, secrets, bus, connections, proxy, stepUps: new StepUps(), startedAt: Date.now() } as Context;
+  const ctx = { config, logger, stores, secrets, bus, connections, proxy, kube, stepUps: new StepUps(), startedAt: Date.now() } as Context;
   ctx.servers = new ServerManager(ctx);
   ctx.failover = new Failover(ctx);
   ctx.panelStandby = new PanelStandby(ctx);
@@ -160,7 +172,10 @@ async function start(): Promise<void> {
   void (async () => {
     if (stores.users.count() > 0) await ctx.servers.bootstrapLocal().catch(() => undefined);
     // Side by side: one server that is down costs its whole connection timeout, and the rest must not wait for it.
-    const remote = stores.servers.listAll().filter((record) => record.kind === 'ssh' && record.hostKey !== null);
+    const rows = stores.servers.listAll();
+    // A cluster can take minutes (its nodes, its proxy), and is watched by its own verification once it is ready: the Docker servers do not wait for it.
+    for (const record of rows) if (record.kind === 'kubernetes' && !ctx.servers.waitsForPerson(record)) void ctx.servers.verify(record.id).catch(() => undefined);
+    const remote = rows.filter((record) => record.kind === 'ssh' && record.hostKey !== null);
     await eachLimit(remote, 8, (record) => ctx.servers.verify(record.id).then(
       () => undefined,
       () => undefined,

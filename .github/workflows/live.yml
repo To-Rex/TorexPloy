@@ -1,6 +1,8 @@
 # The panel against real things (scripts/live/live.ts): installed by deploy/install.sh on a clean machine, it deploys
 # to its own Docker and to three "servers" with daemons of their own over SSH, opens terminals, receives a large
 # archive, restores backups, loses a server, the panel, and then the machine of the panel. The unit tests use stand-ins for all of these.
+# A second machine does the same against Kubernetes (scripts/live/kube.ts): a cluster added by its kubeconfig, and
+# machines on which the panel installs k3s itself.
 name: live
 
 on:
@@ -45,3 +47,50 @@ jobs:
       - name: What the panel logged
         if: failure()
         run: docker ps -a; docker logs --tail 300 ploy-control
+
+  kube:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Free ports 80 and 443
+        run: |
+          sudo systemctl stop nginx apache2 2>/dev/null || true
+          sudo fuser -k 80/tcp 443/tcp || true
+      - name: What a machine of Kubernetes nodes needs
+        run: |
+          sudo modprobe -a br_netfilter overlay wireguard || true
+          sudo sysctl -q -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=1048576
+          # The test registry has no HTTPS. This machine's Docker reaches it on its own loopback and is told so;
+          # the nodes reach it by its container name.
+          echo '127.0.0.1 kube-registry' | sudo tee -a /etc/hosts
+          sudo mkdir -p /etc/docker
+          sudo test -s /etc/docker/daemon.json || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo jq '."insecure-registries" += ["kube-registry:5000"]' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.new >/dev/null
+          sudo mv /etc/docker/daemon.new /etc/docker/daemon.json
+          sudo systemctl reload docker
+          docker info --format '{{json .RegistryConfig.IndexConfigs}}'
+          df -h /
+      # Before the panel, so they come up while its image is built.
+      - name: Start the registry, the cluster and the machines
+        run: node scripts/live/kube.ts start
+      - name: Install the panel
+        run: sudo sh deploy/install.sh
+      - name: Live test
+        run: node scripts/live/kube.ts
+      - name: What the panel and the clusters say
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs --tail 300 ploy-control || true
+          docker exec kube-server kubectl get nodes,pods,services,hpa -A -o wide || true
+          docker exec kube-server kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          docker exec kube-machine-1 k3s kubectl get nodes,pods,services -A -o wide || true
+          docker exec kube-machine-1 k3s kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          docker exec kube-machine-1 journalctl -u k3s -n 80 --no-pager || true
+          docker exec kube-machine-2 journalctl -u k3s-agent -n 80 --no-pager || true

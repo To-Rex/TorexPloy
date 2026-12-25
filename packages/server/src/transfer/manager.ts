@@ -30,6 +30,7 @@ import {
   type TransferShareDto,
 } from '@ploy/shared';
 import { emit, type Context } from '../context.ts';
+import { refusal } from '../kube/pods.ts';
 import { generateToken, sha256 } from '../lib/crypto.ts';
 import { AppError, errorMessage, reasonOf } from '../lib/errors.ts';
 import { nowIso } from '../lib/ids.ts';
@@ -609,9 +610,9 @@ export class TransferManager {
 
   async startImport(record: TransferRecord, plan: ImportPlan): Promise<TransferRecord> {
     if (record.kind !== 'import' || record.status !== 'ready') throw new AppError('conflict', 'This import is not ready to start', { params: { reason: 'not_ready' } });
-    if (this.ctx.stores.servers.getForTeam(record.teamId, plan.serverId) === undefined) {
-      throw new AppError('validation_failed', 'Unknown server', { issues: [{ path: 'serverId', code: 'custom', message: 'Unknown server' }] });
-    }
+    const server = this.ctx.stores.servers.getForTeam(record.teamId, plan.serverId);
+    if (server === undefined) throw new AppError('validation_failed', 'Unknown server', { issues: [{ path: 'serverId', code: 'custom', message: 'Unknown server' }] });
+    if (server.kind === 'kubernetes') throw refusal('serverId', 'A project is imported onto a Docker server only');
     const { manifest } = await this.manifest(record);
     for (const appId of Object.keys(plan.sources)) {
       if (!manifest.applications.some((app) => app.id === appId)) throw new AppError('validation_failed', 'Unknown application in the plan', { issues: [{ path: `sources.${appId}`, code: 'custom', message: 'Not in the archive' }] });

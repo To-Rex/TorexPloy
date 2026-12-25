@@ -148,10 +148,12 @@ export function DomainRow({ domain, invalidate }: { domain: DomainDto; invalidat
                   <span>{d.type}</span>
                   <span>{d.name}</span>
                   <span>{d.value}</span>
-                  <code>A</code>
+                  <code>{domain.dns.record}</code>
                   <code>{name}</code>
                   <code>{domain.dns.expected ?? '—'}</code>
                 </div>
+                {/* A cluster reached by a name (a cloud load balancer) instead of an address. */}
+                {domain.dns.record === 'CNAME' && <p className="field__hint">{m.kube.app.cname}</p>}
                 {domain.dns.status === 'mismatch' && <p className="field__hint">{d.cdnHint}</p>}
               </div>
             )}
