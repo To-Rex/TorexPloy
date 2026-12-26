@@ -118,6 +118,8 @@ export async function kubePanel(options: { nodes?: number } = {}) {
     call,
     close: async () => {
       ctx.domains.stop();
+      // A run that has just ended still closes its log and trims its history.
+      await ctx.cron.stopAll();
       await ctx.deployer.shutdown();
       await ctx.connections.closeAll();
       await fake.close();

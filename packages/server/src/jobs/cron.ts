@@ -26,6 +26,8 @@ const RUN_HISTORY = 50;
 export class CronRunner {
   private readonly ctx: Context;
   private readonly active = new Map<string, AbortController>();
+  /** Runs that have not written their last line yet; `stopAll` waits for them. */
+  private readonly unfinished = new Set<Promise<void>>();
 
   constructor(ctx: Context) {
     this.ctx = ctx;
@@ -49,10 +51,13 @@ export class CronRunner {
     const controller = new AbortController();
     this.active.set(job.id, controller);
     this.emitJob(job);
-    void this.execute(job, run, controller).finally(() => {
-      this.active.delete(job.id);
-      this.emitJob(job);
-    });
+    const done: Promise<void> = this.execute(job, run, controller)
+      .finally(() => {
+        this.active.delete(job.id);
+        this.emitJob(job);
+      })
+      .finally(() => this.unfinished.delete(done));
+    this.unfinished.add(done);
     return run;
   }
 
@@ -164,7 +169,9 @@ export class CronRunner {
     }
   }
 
+  /** Ends every run and waits for it: a run closes its log and trims its history after it is told to stop. */
   async stopAll(): Promise<void> {
     for (const controller of this.active.values()) controller.abort();
+    await Promise.allSettled(this.unfinished);
   }
 }

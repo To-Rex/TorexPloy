@@ -4,6 +4,11 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.23.1] - 2026-12-26
+
+### Tuzatildi
+- Panel toʻxtayotganda ishlab turgan cron vazifalarining tugashi kutiladi: avval vazifa oxirgi qatorlarini yozayotgan paytda baza yopilib qolishi mumkin edi. Shu sababli `ci` sinovi ham baʼzan tasodifan yiqilardi.
+
 ## [0.23.0] - 2026-12-26
 
 ### Qoʻshildi
