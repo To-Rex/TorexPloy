@@ -4,6 +4,20 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.26.0] - 2026-12-26
+
+### Qoʻshildi
+- **Oʻz VPN’ingiz bir bosishda: wg-easy, WireGuard va Headscale shablonlari** (jami 532 ta shablon).
+  - **wg-easy:** veb-sahifali WireGuard serveri. Kirib, ulanish qoʻshasiz va QR kodni telefondagi WireGuard ilovasi bilan skanerlaysiz: telefonning interneti server orqali oʻtadi. Serverda 51820 UDP porti ochiladi.
+  - **WireGuard:** veb-sahifasiz oddiy server, beshta tayyor ulanish bilan. QR kod terminalda `/app/show-peer 1` buyrugʻi bilan chiqadi. Serverda 51821 UDP porti ochiladi, shuning uchun wg-easy bilan yonma-yon ishlay oladi.
+  - **Headscale:** Tailscale ilovalari uchun oʻz boshqaruv serveringiz. Veb-sahifasi yoʻq, terminaldan `headscale` buyrugʻi bilan boshqariladi.
+- **VPN shablonini faqat jamoa administratori oʻrnata oladi.** VPN proksi orqali oʻta olmagani uchun u serverning oʻzida UDP port ochadi va oʻz konteyneri ichidagi tarmoqni boshqarish huquqini (`NET_ADMIN`) oladi. Oʻrnatish oynasi buni oldindan aytadi, ruxsat berilgani auditga yoziladi. Shu portni provayderingiz firewall’ida ham ochish kerak.
+- Veb-sahifasi yoʻq shablonlarda ilova sahifasidagi “Birinchi kirish” kartasi nima qilish kerakligini aytadi va terminalni ochadi.
+- `templates` sinovi VPN shablonini telefon kabi tekshiradi: WireGuard mijozi bilan ulanib, tunnel orqali internetga chiqadi.
+
+### Tuzatildi
+- Terminalning “avtomatik” rejimi shell’ni image’ning `PATH`idan topadi: shell’i `/bin`dan tashqarida turadigan image’larda (masalan Headscale’ning debug image’i) ham terminal ochiladi.
+
 ## [0.25.0] - 2026-12-26
 
 ### Qoʻshildi

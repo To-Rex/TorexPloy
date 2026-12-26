@@ -747,6 +747,7 @@ export const uz = {
     createsDomain: 'Avtomatik manzil',
     createsCustomDomain: '{domain} manzili va HTTPS sertifikati',
     editableLater: 'Oʻrnatilgandan keyin hamma narsani oddiy ilova kabi tahrirlash mumkin.',
+    hostPorts: 'Serverning oʻzida {ports} portini ochadi, chunki VPN proksi orqali oʻta olmaydi, va oʻz konteyneri ichidagi tarmoqni boshqaradi. Shu portni provayderingiz firewall’ida ham oching.',
     installing: '{name} oʻrnatilmoqda',
     website: 'Rasmiy sayt',
     descriptions: {
@@ -887,6 +888,9 @@ export const uz = {
       dashy: 'Servislar uchun boshqaruv paneli: vidjetlar va temalar.',
       shlink: 'Havolalarni qisqartirish va statistika (API).',
       yourls: 'Oʻz domeningizda havola qisqartirgich.',
+      'wg-easy': 'Oʻz VPN’ingiz: veb-sahifali WireGuard serveri, har bir telefon va noutbuk uchun QR kod.',
+      wireguard: 'Veb-sahifasiz oddiy WireGuard VPN serveri: QR kodli tayyor ulanishlar, terminaldan boshqariladi.',
+      headscale: 'Tailscale ilovalari uchun oʻz boshqaruv serveringiz: qurilmalaringiz bitta yopiq tarmoqqa birlashadi.',
       registry: 'Shaxsiy Docker registri: oʻz konteyner image’laringizni parol ortida yuklang va oling.',
       rabbitmq: 'Boshqaruv sahifali xabarlar brokeri: navbatlar, exchange’lar va xizmatlar oʻrtasida ishonchli yetkazish.',
       airflow: 'Ish jarayonlarini Python kodida yozish, rejalashtirish va kuzatish platformasi.',
@@ -1296,6 +1300,10 @@ export const uz = {
       'passwordOnly': 'Faqat parol soʻraladi; u “Oʻzgaruvchilar” boʻlimida: {key}',
       logs: 'Boshlangʻich administrator paroli birinchi ishga tushishda konteyner logida chop etiladi — “Loglar” boʻlimiga qarang.',
       file: 'Boshlangʻich parol konteyner ichidagi faylda: {path}. Terminalda “cat {path}” buyrugʻini bering.',
+      guides: {
+        wireguard: 'Veb-sahifasi yoʻq. Terminalni ochib, “/app/show-peer 1” buyrugʻini bering (1 dan 5 gacha) va chiqqan QR kodni telefondagi WireGuard ilovasi bilan skanerlang. Ulanishlarni koʻpaytirish uchun Oʻzgaruvchilarda PEERS qiymatini oshirib, qayta joylashtiring. Provayder firewall’ida 51821 UDP porti ochiq boʻlishi kerak.',
+        headscale: 'Veb-sahifasi yoʻq: Headscale terminaldan boshqariladi. “headscale users create ISM” buyrugʻi bilan foydalanuvchi yarating. Qurilmadagi Tailscale ilovasida server sifatida shu manzilni tanlab kiring: ochilgan sahifa bu yerda beriladigan buyruqni koʻrsatadi.',
+      },
       'openLogs': 'Loglarni ochish',
       'openService': 'Bazani ochish',
       openVariables: 'Oʻzgaruvchilarni ochish',

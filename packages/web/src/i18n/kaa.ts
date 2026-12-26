@@ -829,6 +829,7 @@ export const kaa: Messages = {
     createsDomain: 'Avtomat mánzil',
     createsCustomDomain: '{domain} mánzili hám HTTPS sertifikatı',
     editableLater: 'Ornatılǵannan keyin hámme nárseni ápiwayı qosımsha sıyaqlı ózgertiwge boladı.',
+    hostPorts: 'Serverdiń ózinde {ports} portın ashadı, sebebi VPN proksi arqalı óte almaydı, hám óz konteyneriniń ishindegi tarmaqtı basqaradı. Usı porttı provayderdiń firewallında da ashıń.',
     installing: '{name} ornatılmaqta',
     website: 'Rásmiy sayt',
     descriptions: {
@@ -969,6 +970,9 @@ export const kaa: Messages = {
       dashy: 'Servisler ushın basqarıw paneli: vidjetler hám temalar.',
       shlink: 'Siltemelerdi qısqartıw hám statistika (API).',
       yourls: 'Óz domenińizde silteme qısqartqısh.',
+      'wg-easy': 'Óz VPNińiz: veb-betli WireGuard serveri, hár bir telefon hám noutbuk ushın QR kod.',
+      wireguard: 'Veb-betsiz ápiwayı WireGuard VPN serveri: QR kodlı tayın jalǵanıwlar, terminaldan basqarıladı.',
+      headscale: 'Tailscale qosımshaları ushın óz basqarıw serverińiz: qurılmalarıńız bir jabıq tarmaqqa birlesedi.',
       telegram: 'Serverińizde isleytuǵın hám brauzerde ashılatuǵın Telegram jumıs stolı qosımshası.',
       registry: 'Jeke Docker reestri: óz konteyner obrazlarıńızdı parol artında jiberiń hám alıń.',
       rabbitmq: 'Basqarıw beti bar xabarlar brokeri: náwbetler, almasıwlar hám xızmetler arasında isenimli jetkeriw.',
@@ -1378,6 +1382,10 @@ export const kaa: Messages = {
       passwordOnly: 'Tek parol soraladı; ol «Ózgeriwshiler» bóliminde: {key}',
       logs: 'Baslanǵısh administrator parolı birinshi iske túsiwde konteyner logına jazıladı — «Loglar» bólimine qarań.',
       file: 'Baslanǵısh parol konteyner ishindegi faylda: {path}. Terminalda «cat {path}» buyrıǵın beriń.',
+      guides: {
+        wireguard: 'Veb-beti joq. Terminaldı ashıp, «/app/show-peer 1» buyrıǵın beriń (1 den 5 ke shekem), keyin QR kodtı telefondaǵı WireGuard qosımshası menen skanerleń. Jalǵanıwlardı kóbeytiw ushın Ózgeriwshilerdegi PEERS mánisin asırıp, qayta ornalastırıń. Provayderdiń firewallında 51821 UDP portı ashıq bolıwı kerek.',
+        headscale: 'Veb-beti joq: Headscale terminaldan basqarıladı. «headscale users create ATI» buyrıǵı menen paydalanıwshı jaratıń. Qurılmadaǵı Tailscale qosımshasında server sıpatında usı mánzildi tańlap kiriń: ashılǵan bet usı jerde beriletuǵın buyrıqtı kórsetedi.',
+      },
       openLogs: 'Loglardı ashıw',
       openService: 'Bazanı ashıw',
       openVariables: 'Ózgeriwshilerdi ashıw',

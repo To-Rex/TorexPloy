@@ -4,15 +4,15 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowLeft, Database, ExternalLink, Globe, HardDrive, Layers, Search, Sparkles } from 'lucide-react';
-import { installTemplateSchema, TEMPLATE_CATEGORIES, type ApplicationDto, type TemplateCategory, type TemplateDto } from '@ploy/shared';
+import { ArrowLeft, Database, ExternalLink, Globe, HardDrive, Layers, Search, ShieldAlert, Sparkles } from 'lucide-react';
+import { installTemplateSchema, roleAtLeast, TEMPLATE_CATEGORIES, type ApplicationDto, type TemplateCategory, type TemplateDto } from '@ploy/shared';
 import { Dialog } from '../../components/Dialog.tsx';
-import { Button, EmptyState, Field, Input, Select, Skeleton } from '../../components/ui.tsx';
+import { Button, Callout, EmptyState, Field, Input, Select, Skeleton } from '../../components/ui.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { api } from '../../lib/api.ts';
 import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
-import { keys, useCatalog, useDockerServers, useTemplates } from '../../lib/queries.ts';
+import { keys, useCatalog, useDockerServers, useRole, useTemplates } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
 import { templateLogo } from './templateLogos.ts';
 
@@ -127,6 +127,7 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
   const templates = useTemplates(open);
   const servers = useDockerServers();
   const catalog = useCatalog();
+  const role = useRole();
   const [picked, setPicked] = useState<TemplateDto | null>(null);
   const [name, setName] = useState('');
   const [serverId, setServerId] = useState('');
@@ -171,10 +172,15 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
         : { icon: <Sparkles />, text: t(m.templates.createsApp, { name: name.trim() || picked.name, image: picked.image }) },
       ...picked.services.map((type) => ({ icon: <Database />, text: t(m.templates.createsService, { type: serviceLabel(type) }) })),
       ...(picked.volumes > 0 ? [{ icon: <HardDrive />, text: plural(m.templates.createsVolume, picked.volumes) }] : []),
-      { icon: <Globe />, text: domain.trim().length > 0 ? t(m.templates.createsCustomDomain, { domain: domain.trim().toLowerCase() }) : m.templates.createsDomain },
+      // Port 0: no web page, so no address.
+      ...(picked.port === 0 ? [] : [{ icon: <Globe />, text: domain.trim().length > 0 ? t(m.templates.createsCustomDomain, { domain: domain.trim().toLowerCase() }) : m.templates.createsDomain }]),
+      ...(picked.hostPorts.length > 0 ? [{ icon: <ShieldAlert />, text: t(m.templates.hostPorts, { ports: picked.hostPorts.join(', ') }) }] : []),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked, name, domain, catalog.data, m]);
+
+  // A VPN server reaches past its container, which only a team administrator may allow; the server refuses the rest.
+  const adminOnly = picked !== null && picked.hostPorts.length > 0 && !(role !== null && roleAtLeast(role, 'admin'));
 
   return (
     <Dialog
@@ -187,7 +193,7 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
         ? {}
         : {
             onSubmit: () => {
-              const payload = { templateId: picked.id, name: name.trim(), serverId, ...(domain.trim().length === 0 ? {} : { domain: domain.trim() }) };
+              const payload = { templateId: picked.id, name: name.trim(), serverId, ...(domain.trim().length === 0 || picked.port === 0 ? {} : { domain: domain.trim() }) };
               const result = validate(m, installTemplateSchema, payload);
               if (result.errors !== null) {
                 setErrors(result.errors);
@@ -205,7 +211,7 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
               {m.templates.back}
             </Button>
             <Button onClick={close}>{m.common.cancel}</Button>
-            <Button type="submit" variant="primary" busy={install.isPending}>
+            <Button type="submit" variant="primary" busy={install.isPending} disabled={adminOnly}>
               {m.templates.install}
             </Button>
           </>
@@ -231,14 +237,17 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
                 </Select>
               </Field>
             </div>
-            <Field
-              label={m.templates.domain}
-              optional={picked.needsUrl ? undefined : m.common.optional}
-              hint={errors.domain === undefined ? (picked.needsUrl ? m.templates.domainHintNeeded : m.templates.domainHint) : undefined}
-              error={errors.domain}
-            >
-              <Input mono value={domain} onChange={(event) => setDomain(event.target.value)} placeholder="app.example.uz" spellCheck={false} />
-            </Field>
+            {picked.port !== 0 && (
+              <Field
+                label={m.templates.domain}
+                optional={picked.needsUrl ? undefined : m.common.optional}
+                hint={errors.domain === undefined ? (picked.needsUrl ? m.templates.domainHintNeeded : m.templates.domainHint) : undefined}
+                error={errors.domain}
+              >
+                <Input mono value={domain} onChange={(event) => setDomain(event.target.value)} placeholder="app.example.uz" spellCheck={false} />
+              </Field>
+            )}
+            {adminOnly && <Callout tone="work">{m.compose.hostAccessAdminOnly}</Callout>}
           </div>
           <aside className="template-summary">
             <div className="row" style={{ gap: 12 }}>

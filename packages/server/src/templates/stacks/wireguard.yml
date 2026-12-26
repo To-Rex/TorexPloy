@@ -1,0 +1,29 @@
+# WireGuard itself, without a web page: the server writes a ready configuration (and its QR code) for each
+# connection. A VPN cannot go through the proxy, which only carries HTTP, so the UDP port is published on the server
+# itself; NET_ADMIN lets the container make the tunnel interface and its firewall rules, inside its own network only.
+# Port 51821 on the server, so that it can run beside wg-easy, which takes 51820.
+services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      # The server's public address, found by the container itself.
+      SERVERURL: auto
+      SERVERPORT: "51821"
+      PEERS: ${PEERS}
+      PEERDNS: 1.1.1.1,8.8.8.8
+      INTERNAL_SUBNET: 10.13.13.0
+      ALLOWEDIPS: 0.0.0.0/0
+      LOG_CONFS: "false"
+    volumes:
+      - config:/config
+    ports:
+      - "51821:51820/udp"
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+volumes:
+  config:

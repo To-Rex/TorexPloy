@@ -5,13 +5,14 @@
  */
 import type { InstallTemplateInput } from '@ploy/shared';
 import type { Context } from '../context.ts';
+import { transformCompose } from '../compose/transform.ts';
 import { canGenerateDomain, generateDomain } from '../domains/generate.ts';
 import { appVolume } from '../docker/naming.ts';
 import { refusal } from '../kube/pods.ts';
 import { generateToken } from '../lib/crypto.ts';
 import { AppError } from '../lib/errors.ts';
 import type { ApplicationRecord, DeploymentRecord, ProjectRecord, ServiceRecord, UserRecord } from '../store/index.ts';
-import { findTemplate, templateBase64, templateHex, templateSecret } from './catalog.ts';
+import { findTemplate, templateBase64, templateHex, templateSecret, type TemplateDefinition } from './catalog.ts';
 
 export interface InstalledTemplate {
   application: ApplicationRecord;
@@ -19,14 +20,27 @@ export interface InstalledTemplate {
   deployment: DeploymentRecord;
 }
 
-export function installTemplate(ctx: Context, project: ProjectRecord, user: UserRecord, input: InstallTemplateInput): InstalledTemplate {
+/** What a stack's file asks of the server beyond a container's usual lot (`wg-easy: cap_add NET_ADMIN`); nothing for almost every template. */
+export function templateHostAccess(template: TemplateDefinition): string[] {
+  return template.compose === undefined ? [] : transformCompose({ source: template.compose.file, projectNetwork: 'net', aliasPrefix: template.id, labels: {} }).hostAccess;
+}
+
+/** `admin`: the installing user is a team administrator, who alone may grant a Compose file host access. */
+export function installTemplate(ctx: Context, project: ProjectRecord, user: UserRecord, input: InstallTemplateInput, admin = false): InstalledTemplate {
   const { stores } = ctx;
   const template = findTemplate(input.templateId);
   if (template === undefined) throw new AppError('not_found', 'Unknown template', { params: { resource: 'template' } });
+  const hostAccess = templateHostAccess(template);
+  // The same rule as for a Compose file of one's own: the deployment would be refused later, so refuse now.
+  if (hostAccess.length > 0 && !admin) {
+    throw new AppError('forbidden', `This template reaches the host (${hostAccess.join('; ')}). A team administrator must install it.`, { params: { reason: 'compose_host_access' } });
+  }
+  // A stack without a web page has nothing an address could lead to.
+  const web = template.port !== 0;
   const server = stores.servers.getForTeam(project.teamId, input.serverId);
   if (server === undefined) throw new AppError('validation_failed', 'Unknown server', { issues: [{ path: 'serverId', code: 'custom', message: 'Unknown server' }] });
   if (server.kind === 'kubernetes') throw refusal('serverId', 'Templates run on Docker servers only');
-  if (input.domain !== undefined && stores.domains.findByHost(input.domain) !== undefined) {
+  if (web && input.domain !== undefined && stores.domains.findByHost(input.domain) !== undefined) {
     throw new AppError('domain_taken', 'This domain is already in use', { params: { host: input.domain } });
   }
   if (template.needsUrl && input.domain === undefined && !canGenerateDomain(ctx, server.id)) {
@@ -56,8 +70,11 @@ export function installTemplate(ctx: Context, project: ProjectRecord, user: User
         : { strategy: 'recreate', healthCheckTimeoutSec: template.healthCheckTimeoutSec },
     );
 
-    const domain =
-      input.domain === undefined
+    if (hostAccess.length > 0) stores.applications.setHostAccess(application.id, true);
+
+    const domain = !web
+      ? null
+      : input.domain === undefined
         ? generateDomain(ctx, application, project)
         : stores.domains.create({ applicationId: application.id, teamId: application.teamId, host: input.domain, https: true, port: null, isGenerated: false });
     if (input.domain !== undefined && domain !== null) ctx.domains.followUp(domain.id);

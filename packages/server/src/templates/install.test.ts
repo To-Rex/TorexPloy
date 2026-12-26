@@ -34,7 +34,9 @@ test('every template is well-formed and every ${reference} resolves', () => {
     ids.add(template.id);
     assert.ok((TEMPLATE_CATEGORIES as readonly string[]).includes(template.category), template.id);
     assert.match(template.image, /:[A-Za-z0-9._-]+$/, `${template.id} pins a tag`);
-    assert.ok(template.port >= 1 && template.port <= 65_535);
+    // Port 0: a stack without a web page, which gets no address.
+    assert.ok((template.port >= 1 && template.port <= 65_535) || (template.port === 0 && template.compose !== undefined && !template.needsUrl), `${template.id}: port`);
+    assert.ok(template.hostPorts === undefined || template.compose !== undefined, `${template.id}: only a stack publishes ports`);
     for (const volume of template.volumes) assert.ok(createVolumeSchema.safeParse(volume).success, `${template.id} volume ${volume.mountPath}`);
     assert.equal(new Set(template.services.map((service) => service.prefix)).size, template.services.length, `${template.id} prefixes are distinct`);
 
@@ -65,13 +67,16 @@ test('every template is well-formed and every ${reference} resolves', () => {
       assert.deepEqual(template.volumes, [], `${template.id}: a stack names its volumes in its file`);
       assert.equal(template.command, undefined, `${template.id}: a stack's commands are in its file`);
       const stack = transformCompose({ source: file, projectNetwork: 'net', aliasPrefix: template.id, labels: {} });
-      // The proxy is the only way in, and nothing of the host is mounted.
-      assert.deepEqual(stack.hostAccess, [], `${template.id} reaches the host`);
+      // The proxy is the only way in, and nothing of the host is mounted. A VPN server says so (`hostPorts`), and
+      // then gets exactly the capability that manages a network and the ports it names, nothing else.
+      const vpn = template.hostPorts !== undefined;
+      assert.deepEqual(stack.hostAccess, vpn ? [`${service}: cap_add NET_ADMIN`] : [], `${template.id} reaches the host`);
       assert.equal(stack.relativeBinds, false, `${template.id} mounts a directory of the project`);
-      assert.ok(stack.services.length > 1, `${template.id}: one container is an ordinary template`);
+      assert.ok(stack.services.length > 1 || vpn, `${template.id}: one container is an ordinary template`);
       assert.equal(stack.services.find((entry) => entry.name === service)?.image, template.image, `${template.id}: the address leads to ${service}`);
       for (const entry of stack.services) {
-        assert.deepEqual(entry.publishedPorts, [], `${template.id}: ${entry.name} publishes a port`);
+        assert.deepEqual(entry.publishedPorts, (template.hostPorts ?? []).map((port) => Number(port.split('/')[0])), `${template.id}: ${entry.name} publishes a port`);
+        for (const port of template.hostPorts ?? []) assert.match(file, new RegExp(`"${port.split('/')[0]}:\\d+/${port.split('/')[1]}"`), `${template.id}: ${port} is in the file`);
         assert.match(entry.image ?? '', /:[A-Za-z0-9._-]+$/, `${template.id}: ${entry.name} pins a tag`);
       }
       // Compose reads the app's variables (links included) and what the engine adds; the address only when there is one for sure.
@@ -235,6 +240,45 @@ test('a template that needs an address is refused up front when none can be made
     const { application } = installTemplate(h.ctx, h.project, h.user, { templateId: 'uptime-kuma', serverId: h.server.id });
     assert.equal(h.ctx.stores.domains.listForApplication(application.id).length, 0);
     assert.throws(() => installTemplate(h.ctx, h.project, h.user, { templateId: 'nope', serverId: h.server.id }), /Unknown template/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a VPN server is installed by a team administrator only, who thereby grants it host access', async () => {
+  const h = await harness();
+  try {
+    const { stores } = h.ctx;
+    stores.servers.setPublicIp(h.server.id, '203.0.113.7');
+    assert.throws(
+      () => installTemplate(h.ctx, h.project, h.user, { templateId: 'wg-easy', serverId: h.server.id }),
+      (error: unknown) => error instanceof AppError && error.code === 'forbidden' && error.params?.reason === 'compose_host_access',
+    );
+    assert.equal(stores.applications.listForProject(h.project.id).length, 0);
+
+    const { application } = installTemplate(h.ctx, h.project, h.user, { templateId: 'wg-easy', serverId: h.server.id }, true);
+    assert.equal(application.hostAccess, true);
+    const [domain] = stores.domains.listForApplication(application.id);
+    assert.deepEqual([domain!.serviceName, domain!.port], ['wg-easy', 51821]);
+    // The phones connect to the address of the application, which resolves to the server.
+    assert.equal(resolveAppEnv(stores, application).env.INIT_HOST, domain!.host);
+
+    // An ordinary stack asks for nothing of the host and is given nothing, whoever installs it.
+    assert.equal(installTemplate(h.ctx, h.project, h.user, { templateId: 'karakeep', serverId: h.server.id }, true).application.hostAccess, false);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a stack without a web page gets no address, even when one is offered', async () => {
+  const h = await harness();
+  try {
+    const { stores } = h.ctx;
+    stores.servers.setPublicIp(h.server.id, '203.0.113.7');
+    const { application } = installTemplate(h.ctx, h.project, h.user, { templateId: 'wireguard', serverId: h.server.id, domain: 'vpn.example.uz' }, true);
+    assert.equal(application.kind, 'compose');
+    assert.equal(application.hostAccess, true);
+    assert.deepEqual(stores.domains.listForApplication(application.id), []);
   } finally {
     await h.close();
   }

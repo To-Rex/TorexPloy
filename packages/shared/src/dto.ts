@@ -735,6 +735,8 @@ export type TemplateAccess =
   | { kind: 'file'; path: string }
   /** A database client: sign in with a database's own credentials. */
   | { kind: 'database' }
+  /** No web page to sign in to: it is run from the terminal, and the template's own guide says how. */
+  | { kind: 'terminal' }
   /** No sign-in at all. */
   | { kind: 'open' };
 
@@ -744,9 +746,12 @@ export interface TemplateDto {
   category: TemplateCategory;
   website: string;
   image: string;
+  /** The port the address leads to; 0 when the application has no web page and gets no address. */
   port: number;
   /** How many containers the application is made of; more than one is installed as a Compose application. */
   containers: number;
+  /** Ports it opens on the server itself, past the proxy (`51820/udp`): a VPN server. Installing one takes a team administrator. */
+  hostPorts: string[];
   /** Databases created and linked alongside the app. */
   services: ServiceType[];
   volumes: number;

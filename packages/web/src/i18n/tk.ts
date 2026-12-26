@@ -829,6 +829,7 @@ export const tk: Messages = {
     createsDomain: 'Awtomatik salgy',
     createsCustomDomain: '{domain} salgysy we HTTPS sertifikaty',
     editableLater: 'Ornaşdyrylandan soň hemme zady adaty programma ýaly üýtgedip bolýar.',
+    hostPorts: 'Serweriň özünde {ports} portuny açýar, sebäbi VPN proksi arkaly geçip bilmeýär, we öz konteýneriniň içindäki tory dolandyrýar. Şu porty prowaýderiň firewall-ynda hem açyň.',
     installing: '{name} ornaşdyrylýar',
     website: 'Resmi saýt',
     descriptions: {
@@ -969,6 +970,9 @@ export const tk: Messages = {
       dashy: 'Serwisler üçin dolandyryş paneli: widjetler we temalar.',
       shlink: 'Salgylanmalary gysgaltmak we statistika (API).',
       yourls: 'Öz domeniňizde salgylanma gysgaldyjy.',
+      'wg-easy': 'Öz VPN-iňiz: web sahypaly WireGuard serweri, her telefon we noutbuk üçin QR kod.',
+      wireguard: 'Web sahypasyz ýönekeý WireGuard VPN serweri: QR kodly taýýar birikmeler, terminaldan dolandyrylýar.',
+      headscale: 'Tailscale programmalary üçin öz dolandyryş serweriňiz: enjamlaryňyz bir ýapyk tora birleşýär.',
       telegram: 'Serweriňizde işleýän we brauzerde açylýan Telegram iş stoly programmasy.',
       registry: 'Hususy Docker sanawy: öz konteýner obrazlaryňyzy parol astynda iberiň we alyň.',
       rabbitmq: 'Dolandyryş sahypaly habarlar brokeri: nobatlar, alyş-çalyşlar we hyzmatlaryň arasynda ygtybarly eltip bermek.',
@@ -1378,6 +1382,10 @@ export const tk: Messages = {
       passwordOnly: 'Diňe parol soralýar; ol “Üýtgeýänler” bölüminde: {key}',
       logs: 'Başlangyç administrator paroly ilkinji işledilende konteýneriň logunda çap edilýär — “Loglar” bölümine serediň.',
       file: 'Başlangyç parol konteýneriň içindäki faýlda: {path}. Terminalda “cat {path}” buýrugyny beriň.',
+      guides: {
+        wireguard: 'Web sahypasy ýok. Terminaly açyp, “/app/show-peer 1” buýrugyny beriň (1-den 5-e çenli), soňra QR kody telefondaky WireGuard programmasy bilen skanirläň. Birikmeleri köpeltmek üçin Üýtgeýänlerde PEERS bahasyny ulaldyp, täzeden ýerleşdiriň. Prowaýderiň firewall-ynda 51821 UDP porty açyk bolmaly.',
+        headscale: 'Web sahypasy ýok: Headscale terminaldan dolandyrylýar. “headscale users create AT” buýrugy bilen ulanyjy dörediň. Enjamdaky Tailscale programmasynda serwer hökmünde şu salgyny saýlap giriň: açylan sahypa şu ýerde berilmeli buýrugy görkezer.',
+      },
       openLogs: 'Loglary aç',
       openService: 'Bazany aç',
       openVariables: 'Üýtgeýänleri aç',

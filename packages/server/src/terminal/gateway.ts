@@ -30,7 +30,8 @@ import type { ApplicationRecord } from '../store/index.ts';
 
 const PATH = /^\/api\/(applications|services)\/([A-Za-z0-9_-]{1,64})\/terminal$/;
 const SHELLS = {
-  auto: ['/bin/sh', '-c', 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'],
+  // `sh` as the image's PATH finds it: an image may keep its shell outside /bin (distroless "debug" images do).
+  auto: ['sh', '-c', 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'],
   bash: ['bash'],
   sh: ['sh'],
 } as const;

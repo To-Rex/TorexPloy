@@ -736,6 +736,7 @@ export const en: Messages = {
     createsDomain: 'An automatic address',
     createsCustomDomain: 'The {domain} address and an HTTPS certificate',
     editableLater: 'After installing, everything stays editable like any other app.',
+    hostPorts: 'Opens port {ports} on the server itself, because a VPN cannot go through the proxy, and manages the network inside its own container. Open the same port in your provider’s firewall too.',
     installing: 'Installing {name}',
     website: 'Official website',
     descriptions: {
@@ -876,6 +877,9 @@ export const en: Messages = {
       dashy: 'A dashboard for your services: widgets and themes.',
       shlink: 'URL shortening with statistics (API).',
       yourls: 'A URL shortener on your own domain.',
+      'wg-easy': 'Your own VPN: a WireGuard server with a web page and a QR code for every phone and laptop.',
+      wireguard: 'A plain WireGuard VPN server without a web page: ready connections with QR codes, run from the terminal.',
+      headscale: 'Your own control server for the Tailscale apps: your devices join one private network.',
       registry: 'A private Docker registry: push and pull your own container images, behind a password.',
       rabbitmq: 'A message broker with a management page: queues, exchanges and reliable delivery between services.',
       airflow: 'A platform for writing, scheduling and watching workflows as Python code.',
@@ -1285,6 +1289,10 @@ export const en: Messages = {
       'passwordOnly': 'Only a password is asked for; it is in Variables: {key}',
       logs: 'The initial administrator password is printed in the container log on the first start — see Logs.',
       file: 'The initial password is in a file inside the container: {path}. Run “cat {path}” in the terminal.',
+      guides: {
+        wireguard: 'There is no web page. Open the terminal and run “/app/show-peer 1” (1 to 5), then scan the QR code with the WireGuard app on your phone. For more connections, raise PEERS in Variables and deploy again. UDP port 51821 must be open in your provider’s firewall.',
+        headscale: 'There is no web page: Headscale is run from the terminal. Create a user with “headscale users create NAME”. In the Tailscale app on a device, choose this address as the server and sign in: the page that opens shows the command to run here.',
+      },
       'openLogs': 'Open logs',
       'openService': 'Open the database',
       openVariables: 'Open variables',

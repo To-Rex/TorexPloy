@@ -208,6 +208,15 @@ solinmaydi: ular platforma servisi sifatida yaratilib ulanadi (zaxira nusxa shu 
 PostgreSQL’i) baza stack ichida, nomlangan volume bilan qoladi. Stack fayllarida host papkasi ham, ochiq port
 ham yoʻq, har bir image tegi koʻrsatilgan; buni test tekshiradi.
 
+**VPN shablonlari** (wg-easy, WireGuard) yagona istisno: VPN faqat HTTP tashiydigan proksi orqali oʻta olmaydi.
+Bunday shablon `hostPorts` (`51820/udp`) bilan belgilanadi; uning fayli shu portni serverning oʻzida ochadi va
+`NET_ADMIN` huquqini soʻraydi (konteynerning oʻz tarmogʻi ichida tunnel va firewall qoidalarini yaratish uchun).
+Bu Compose’dagi “host’ga kirish” (5.2) bilan bir xil qoida: `installTemplate` uni faqat jamoa administratori
+oʻrnatganda qabul qiladi, ruxsatni oʻzi yoqadi va auditga yozadi; boshqalarga `forbidden` qaytadi. Test VPN
+shabloni aynan `NET_ADMIN` va oʻzi aytgan portlardan boshqa hech narsa soʻramasligini tekshiradi. Veb-sahifasi
+yoʻq stack (`port: 0`) manzil olmaydi; uning birinchi qadamlari `access: { kind: 'terminal' }` orqali
+`m.templates.access.guides[id]` matnidan koʻrsatiladi.
+
 **Logolar** `packages/web/public/template-logos/<id>.webp` da turadi (128 px, har biri 12 KB dan kichik) va panel
 bilan birga beriladi: tashqi CDN’ga soʻrov yoʻq. `templateLogos.ts` logosi yoʻq shablonlarni sanaydi (ularda
 bosh harf koʻrsatiladi), test esa har bir shablonda fayl borligini va ortiqcha fayl yoʻqligini tekshiradi.
@@ -1098,7 +1107,9 @@ mashinasiga panel k3s’ni oʻzi oʻrnatib, ikkinchisini klasterga qoʻshadi ham
 - Shablonlar: har bir `${...}` havolasi statik tekshiriladi; o'rnatish bazalar, havolalar, disk, manzil va deploy'ni yaratishi tekshiriladi.
   Yangi shablonni haqiqiy serverda `scripts/live/templates.ts <id>` oʻrnatadi: deploy tugashini kutadi va ilova oʻz
   manzilida proksi orqali javob berishini tekshiradi (health yoʻli boʻlsa oʻsha yerda, boʻlmasa `/`da; 404 va 5xx
-  javob emas). Faqat `https://` manzilda ishga tushadigan ilovalar (`HTTPS_ONLY`) sinov mashinasida oʻtkazib yuboriladi. `.github/workflows/templates.yml` buni `templates/**`
+  javob emas). VPN shablonida sinov telefon qiladigan ishni qiladi: server yaratgan ulanishni olib, shu mashinadagi
+  WireGuard mijozi bilan ochilgan UDP port orqali ulanadi va tunnel orqali internetga chiqadi.
+  Faqat `https://` manzilda ishga tushadigan ilovalar (`HTTPS_ONLY`) sinov mashinasida oʻtkazib yuboriladi. `.github/workflows/templates.yml` buni `templates/**`
   branchlarida yurgizadi: `main`ga nisbatan yangi shablonlarni (yoki commit xabaridagi `Check-templates: a b c` qatorini)
   oʻntagacha mashinaga boʻlib beradi.
 - Bildirishnomalar: formatlash va escaping, host cheklovlari, imzolangan webhook yetkazish, obuna va takrorlarni bostirish.

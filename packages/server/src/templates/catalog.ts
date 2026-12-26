@@ -13,6 +13,7 @@
  * variables of its databases and `PLOY_PUBLIC_URL`, so the databases are still
  * the platform's (with their backups) wherever a stock one will do.
  * Neither kind mounts the host or publishes a port: the proxy is the way in.
+ * The one exception is a VPN server (`hostPorts`), which cannot go through a proxy that carries HTTP.
  * Images and tags were checked against their registries; ports, volumes and
  * variables follow each project's own container documentation, and
  * `scripts/live/templates.ts` installs them on a real server.
@@ -53,6 +54,7 @@ export interface TemplateDefinition {
   category: TemplateCategory;
   website: string;
   image: string;
+  /** The port the address leads to; 0 for a stack without a web page, which gets no address. */
   port: number;
   volumes: readonly { name: string; mountPath: string }[];
   services: readonly TemplateService[];
@@ -72,6 +74,12 @@ export interface TemplateDefinition {
    * and `volumes` stays empty: the file names its own.
    */
   compose?: { file: string; service: string };
+  /**
+   * A VPN server: the ports its stack publishes on the server itself (`51820/udp`). Its file also adds NET_ADMIN,
+   * which manages the network inside the container and nothing of the host's. Like any Compose file that asks for
+   * more than a container gets, it takes a team administrator to install: `installTemplate` grants the host access.
+   */
+  hostPorts?: readonly string[];
   env: (t: TemplateContext) => Record<string, string>;
 }
 
@@ -8030,6 +8038,62 @@ export const TEMPLATES: readonly TemplateDefinition[] = [
     }),
   },
 
+  {
+    ...defaults,
+    id: 'wg-easy',
+    name: 'wg-easy',
+    category: 'security',
+    website: 'https://wg-easy.github.io/wg-easy/',
+    image: 'ghcr.io/wg-easy/wg-easy:15',
+    port: 51821,
+    needsUrl: true,
+    // The image checks its tunnel once a minute, and the first answer is what the deployment waits for.
+    healthCheckTimeoutSec: 300,
+    memoryMb: 128,
+    access: { kind: 'login', user: 'admin', passwordKey: 'INIT_PASSWORD' },
+    featured: true,
+    compose: stack('wg-easy', 'wg-easy'),
+    hostPorts: ['51820/udp'],
+    env: (t) => ({ INIT_PASSWORD: t.secret(24), INIT_HOST: t.host ?? 'localhost', INSECURE: t.https ? 'false' : 'true' }),
+  },
+  {
+    ...defaults,
+    id: 'wireguard',
+    name: 'WireGuard',
+    category: 'security',
+    website: 'https://www.wireguard.com',
+    image: 'lscr.io/linuxserver/wireguard:latest',
+    port: 0,
+    memoryMb: 64,
+    access: { kind: 'terminal' },
+    compose: stack('wireguard', 'wireguard'),
+    hostPorts: ['51821/udp'],
+    // How many connections are made ready; raising it and deploying again adds more.
+    env: () => ({ PEERS: '5' }),
+  },
+  {
+    ...defaults,
+    id: 'headscale',
+    name: 'Headscale',
+    category: 'security',
+    website: 'https://headscale.net',
+    // The same server as the plain image, with a shell: Headscale has no web page and is run from the terminal.
+    image: 'headscale/headscale:stable-debug',
+    port: 8080,
+    volumes: [
+      { name: 'config', mountPath: '/etc/headscale' },
+      { name: 'data', mountPath: '/var/lib/headscale' },
+    ],
+    needsUrl: true,
+    healthCheckPath: '/health',
+    memoryMb: 128,
+    access: { kind: 'terminal' },
+    // The first configuration; after that the file is the user's own. The address stays in Variables, which win
+    // over the file, so a change of domain needs no editing inside the container.
+    command:
+      "[ -f /etc/headscale/config.yaml ] || printf 'server_url: %s\\nlisten_addr: 0.0.0.0:8080\\nmetrics_listen_addr: 127.0.0.1:9090\\nnoise:\\n  private_key_path: /var/lib/headscale/noise_private.key\\nprefixes:\\n  v4: 100.64.0.0/10\\n  v6: fd7a:115c:a1e0::/48\\nderp:\\n  urls:\\n    - https://controlplane.tailscale.com/derpmap/default\\ndatabase:\\n  type: sqlite\\n  sqlite:\\n    path: /var/lib/headscale/db.sqlite\\ndns:\\n  magic_dns: true\\n  base_domain: tailnet.internal\\n  nameservers:\\n    global:\\n      - 1.1.1.1\\n      - 8.8.8.8\\n' \"$HEADSCALE_SERVER_URL\" > /etc/headscale/config.yaml; exec /ko-app/headscale serve",
+    env: (t) => ({ HEADSCALE_SERVER_URL: t.url ?? 'http://localhost:8080' }),
+  },
   {
     ...defaults,
     id: 'authentik',

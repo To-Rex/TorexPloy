@@ -245,6 +245,8 @@ function TemplateAccessCard({ app }: { app: ApplicationDto }) {
     lines.push(t(m.templates.access.file, { path: access.path }));
   } else if (access.kind === 'database') {
     lines.push(t(m.templates.access.database, { example }));
+  } else if (access.kind === 'terminal') {
+    lines.push(m.templates.access.guides[template.id as keyof typeof m.templates.access.guides] ?? '');
   } else {
     lines.push(m.templates.access.open);
   }
@@ -275,7 +277,7 @@ function TemplateAccessCard({ app }: { app: ApplicationDto }) {
               {m.templates.access.openLogs}
             </Link>
           )}
-          {access.kind === 'file' && (
+          {(access.kind === 'file' || access.kind === 'terminal') && (
             <Button size="sm" icon={<SquareTerminal />} onClick={openTerminal}>
               {m.deploySettings.terminal}
             </Button>
