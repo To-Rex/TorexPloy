@@ -187,16 +187,21 @@ await stepOf('one', 'a Redis backup brings the keys back, and what is written af
   await until('Redis', 120, running);
   const name = docker('ps', '--filter', 'label=ploy.role=service', '--filter', `label=ploy.service=${service.id}`, '--format', '{{.Names}}');
   const redis = (command: string): string => docker('exec', name, 'sh', '-c', `redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ${command}`);
+  // Just after a start Redis answers "LOADING" while it reads its file: not an answer yet.
+  const loaded = (command: string) => (): string | false => {
+    const answer = redis(command);
+    return !answer.startsWith('LOADING') && answer;
+  };
   redis('mset first 1 second 2');
   const backup = await api<BackupDto>('POST', `/api/services/${service.id}/backups`);
   await until('the backup', 60, async () => (await api<BackupDto[]>('GET', `/api/services/${service.id}/backups`)).find((entry) => entry.id === backup.id)?.status === 'succeeded');
   redis('set first changed');
   redis('set later 1');
   await api('POST', `/api/services/${service.id}/backups/${backup.id}/restore`);
-  assert.equal(await until('the keys', 30, () => redis('mget first second later')), '1\n2');
+  assert.equal(await until('the keys', 30, loaded('mget first second later')), '1\n2');
   redis('set after kept');
   docker('restart', name);
-  assert.equal(await until('Redis again', 60, () => redis('get after')), 'kept');
+  assert.equal(await until('Redis again', 60, loaded('get after')), 'kept');
   await until('it to be running', 60, running);
 });
 

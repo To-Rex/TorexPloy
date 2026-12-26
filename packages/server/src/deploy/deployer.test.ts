@@ -418,6 +418,9 @@ test('an image that starts its own init (s6-overlay) is not put under another on
     assert.equal(await init(), true);
     // The same init, started by an entrypoint script that hands over to the image's command (serversideup images).
     assert.equal(bringsOwnInit({ Config: { Entrypoint: ['docker-php-serversideup-entrypoint'], Cmd: ['/init'] } } as ImageInspect, null), true);
+    // Written with two slashes by some images (LANraragi).
+    assert.equal(bringsOwnInit({ Config: { Entrypoint: ['//init'] } } as ImageInspect, null), true);
+    assert.equal(bringsOwnInit({ Config: { Entrypoint: ['/usr/bin/initdb'] } } as ImageInspect, null), false);
   } finally {
     await cleanup();
   }

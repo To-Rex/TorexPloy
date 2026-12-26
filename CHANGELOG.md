@@ -4,6 +4,16 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.24.0] - 2026-12-26
+
+### Qoʻshildi
+- **Yana 121 ta shablon: jami 381 ta.** Yangilari orasida Apache Superset, Kestra, Apache Guacamole, Elasticsearch, EMQX, ThingsBoard, openHAB, Dependency-Track, OpenBao, Casdoor, Teable, Overseerr, Calibre-Web, Kopia, Roundcube va brauzerda ochiladigan Firefox, Chromium, LibreOffice hamda toʻliq Linux ish stoli bor. Har biri haqiqiy serverda oʻrnatilib, ishga tushishi va javob berishi tekshirilgan.
+- Yangi shablonlarning 111 tasi oʻz logosi bilan koʻrinadi; logosi topilmagan 10 tasida bosh harflar turadi.
+
+### Tuzatildi
+- Entrypoint’i `//init` deb yozilgan image’lar ham (masalan LANraragi) oʻz init’i bilan ishga tushadi.
+- `live` sinovi Redis qayta ishga tushgan zahoti “LOADING” javobini xato deb hisoblab, tasodifan yiqilardi. Endi Redis faylini oʻqib boʻlishi kutiladi.
+
 ## [0.23.1] - 2026-12-26
 
 ### Tuzatildi

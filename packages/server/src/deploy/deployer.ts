@@ -99,7 +99,7 @@ export interface ContainerSpecInput {
  * entrypoint, so then Docker's init is wanted again.
  */
 export const bringsOwnInit = (image: ImageInspect | null, command: string | null): boolean =>
-  command === null && (image?.Config.Entrypoint?.[0] === '/init' || image?.Config.Cmd?.[0] === '/init');
+  command === null && [image?.Config.Entrypoint?.[0], image?.Config.Cmd?.[0]].some((first) => /^\/+init$/.test(first ?? ''));
 
 /** The Engine API create body for one application replica. Pure, so it is unit-tested directly. */
 export function appContainerSpec(input: ContainerSpecInput): Record<string, unknown> {

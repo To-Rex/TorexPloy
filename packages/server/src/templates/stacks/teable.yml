@@ -1,0 +1,23 @@
+# Teable: the application, and a one-shot container that brings the database schema up to date before it starts.
+x-environment: &environment
+  PRISMA_DATABASE_URL: ${DB_DATABASE_URL}
+  PUBLIC_ORIGIN: ${PLOY_PUBLIC_URL}
+  SECRET_KEY: ${SECRET_KEY}
+  BACKEND_CACHE_PROVIDER: redis
+  BACKEND_CACHE_REDIS_URI: ${CACHE_REDIS_URL}/0
+  NEXT_ENV_IMAGES_ALL_REMOTE: "true"
+services:
+  teable:
+    image: ghcr.io/teableio/teable:latest
+    environment: *environment
+    volumes:
+      - assets:/app/.assets
+    depends_on:
+      teable-db-migrate:
+        condition: service_completed_successfully
+  teable-db-migrate:
+    image: ghcr.io/teableio/teable-db-migrate:latest
+    restart: "no"
+    environment: *environment
+volumes:
+  assets:
