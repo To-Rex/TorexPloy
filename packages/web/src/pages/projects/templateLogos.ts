@@ -5,6 +5,10 @@
  */
 
 /** Templates whose project has no logo in the collections the files come from; they keep the lettermark. */
-export const NO_LOGO: ReadonlySet<string> = new Set(['big-agi', 'fusion', 'hollama', 'httpbin', 'imagor', 'mediatracker', 'pghero', 'pgweb', 'restfox', 'tinyfilemanager', 'titra', 'ttyd', 'whoami', 'zentao']);
+export const NO_LOGO: ReadonlySet<string> = new Set([
+  '4ga-boards', 'big-agi', 'elasticvue', 'evolution-api', 'go-whatsapp', 'graphite', 'hollama', 'httpbin', 'imagor',
+  'imgcompress', 'kdenlive', 'krita', 'lhci', 'lms', 'mediatracker', 'one-api', 'pghero', 'pgweb', 'remark42',
+  'restfox', 'shotcut', 'shynet', 'smtp4dev', 'tinyfilemanager', 'titra', 'ttyd', 'whoami', 'zentao',
+]);
 
 export const templateLogo = (id: string): string | null => (NO_LOGO.has(id) ? null : `/template-logos/${id}.webp`);

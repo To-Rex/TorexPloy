@@ -4,6 +4,13 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.25.0] - 2026-12-26
+
+### Qoʻshildi
+- **Yana 148 ta shablon: jami 529 ta.** Yangilari orasida Home Assistant, Apache Airflow, Synapse va Conduit (Matrix), RabbitMQ, Coder, MediaWiki, ownCloud, Syncthing, qBittorrent, Transmission, Loki, Alertmanager, Pyroscope, Docker Registry, Evolution API va WAHA (WhatsApp), GeoServer bor. Brauzerda ochiladigan 31 ta ish stoli dasturi ham qoʻshildi: GIMP, Inkscape, Krita, Blender, Kdenlive, Audacity, darktable, FreeCAD, KiCad, OrcaSlicer, Thunderbird, Telegram, Signal, KeePassXC va boshqalar. Har biri haqiqiy serverda oʻrnatilib, javob berishi tekshirilgan.
+- Yangi shablonlarning 133 tasi oʻz logosi bilan koʻrinadi; logosi topilmagan 15 tasida bosh harflar turadi. Fusion shabloniga ham logo topildi.
+- Start buyrugʻi `exec /init` bilan tugasa, image’ning oʻz init’i 1-jarayon boʻlib qoladi. Shu tufayli Home Assistant birinchi ishga tushishdan oldin proksi orqali ishlashga sozlanadi.
+
 ## [0.24.0] - 2026-12-26
 
 ### Qoʻshildi

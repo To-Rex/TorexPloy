@@ -96,10 +96,12 @@ export interface ContainerSpecInput {
 /**
  * s6-overlay images (every linuxserver.io image among them) start with `/init`, which refuses to run unless it is
  * process 1: under Docker's own init they exit at once with "can only run as pid 1". A start command replaces the
- * entrypoint, so then Docker's init is wanted again.
+ * entrypoint, so then Docker's init is wanted again, unless the command itself ends by handing over to `/init`.
  */
 export const bringsOwnInit = (image: ImageInspect | null, command: string | null): boolean =>
-  command === null && [image?.Config.Entrypoint?.[0], image?.Config.Cmd?.[0]].some((first) => /^\/+init$/.test(first ?? ''));
+  command === null
+    ? [image?.Config.Entrypoint?.[0], image?.Config.Cmd?.[0]].some((first) => /^\/+init$/.test(first ?? ''))
+    : /(^|[\s;&|])exec \/init$/.test(command.trim());
 
 /** The Engine API create body for one application replica. Pure, so it is unit-tested directly. */
 export function appContainerSpec(input: ContainerSpecInput): Record<string, unknown> {

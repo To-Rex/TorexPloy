@@ -421,6 +421,9 @@ test('an image that starts its own init (s6-overlay) is not put under another on
     // Written with two slashes by some images (LANraragi).
     assert.equal(bringsOwnInit({ Config: { Entrypoint: ['//init'] } } as ImageInspect, null), true);
     assert.equal(bringsOwnInit({ Config: { Entrypoint: ['/usr/bin/initdb'] } } as ImageInspect, null), false);
+    // A start command that prepares something and then hands over to the image's init (Home Assistant's template).
+    assert.equal(bringsOwnInit({ Config: { Entrypoint: ['/init'] } } as ImageInspect, '[ -f /config/x ] || touch /config/x; exec /init'), true);
+    assert.equal(bringsOwnInit({ Config: { Entrypoint: ['/init'] } } as ImageInspect, 'exec /initialise'), false);
   } finally {
     await cleanup();
   }

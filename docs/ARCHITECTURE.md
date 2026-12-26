@@ -124,7 +124,8 @@ DONE      eski image'lar retention (oxirgi N ta) bo'yicha GC'ga
   kutiladi (5 daqiqagacha): yangi baza bilan birga yaratilgan ilova tayyor boʻlmagan bazaga urilib yiqilmaydi.
 - **Init:** konteynerlar Docker’ning `init`i ostida ishlaydi, faqat image oʻz init’ini olib kelsa emas: entrypoint’i
   yoki buyrugʻi `/init` boʻlgan image (s6-overlay: linuxserver.io, serversideup) 1-jarayon boʻlishi shart. Start
-  buyrugʻi berilgan boʻlsa, image’ning init’i ishlamaydi va Docker’niki qaytadi (`bringsOwnInit`).
+  buyrugʻi berilgan boʻlsa, image’ning init’i ishlamaydi va Docker’niki qaytadi, faqat buyruqning oʻzi `exec /init`
+  bilan tugasa emas: shunda avval biror fayl tayyorlab, soʻng image’ning init’iga oʻtish mumkin (`bringsOwnInit`).
 - **Yangi disk egasi:** image root boʻlmagan foydalanuvchi bilan ishlasa, yangi boʻsh disk root’niki boʻlib qoladi
   (Docker egani faqat image’da shu yoʻl boʻlsa koʻchiradi). Shuning uchun birinchi startdan oldin bir martalik
   konteyner boʻsh va root’ga tegishli diskni oʻsha foydalanuvchiga beradi: raqamli foydalanuvchi uchun proksi image’i
