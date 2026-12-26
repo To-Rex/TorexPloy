@@ -15,7 +15,7 @@ import { AppError } from '../lib/errors.ts';
 import { generateToken } from '../lib/crypto.ts';
 import { LogWriter, logPath } from '../deploy/logs.ts';
 import { createContext } from '../main.ts';
-import { composeProject } from './engine.ts';
+import { composeProject, RESTARTED_STABLE_MS, unsettled } from './engine.ts';
 
 interface FakeContainer {
   Id: string;
@@ -412,4 +412,18 @@ services:
   } finally {
     await h.close();
   }
+});
+
+test('a service that restarted while its database came up settles once it stays up; a crash loop never does', () => {
+  const up = { state: 'running', health: null, restartCount: 0 };
+  assert.equal(unsettled(up, 0), null);
+  assert.equal(unsettled({ ...up, health: 'starting' }, 0), 'health check starting');
+  assert.equal(unsettled({ ...up, health: 'unhealthy' }, 0), 'unhealthy');
+  assert.equal(unsettled({ ...up, state: 'created' }, 0), 'created');
+  // One restart on the way up: not settled at once, settled after it has held.
+  assert.equal(unsettled({ ...up, restartCount: 1 }, RESTARTED_STABLE_MS - 1), 'restarting');
+  assert.equal(unsettled({ ...up, restartCount: 1 }, RESTARTED_STABLE_MS), null);
+  assert.equal(unsettled({ ...up, restartCount: 1, health: 'starting' }, RESTARTED_STABLE_MS), 'health check starting');
+  // Between two attempts Docker reports the state itself, however long the count has stood still.
+  assert.equal(unsettled({ ...up, state: 'restarting', restartCount: 7 }, 10 * RESTARTED_STABLE_MS), 'restarting');
 });

@@ -59,6 +59,8 @@ const HISTORY_LIMIT = 50;
 export const WORKER_STABILITY_MS = 10_000;
 export const PROBE_INTERVAL_MS = 2_000;
 export const STOP_TIMEOUT_SEC = 30;
+/** The longest a deployment waits for the databases the application is linked to. */
+const SERVICE_WAIT_MS = 5 * 60_000;
 /** How long `stop` and `destroy` wait for a cancelled deployment to leave its cluster as it was; the reconciler finishes what a slower one leaves. */
 const CANCEL_WAIT_MS = 60_000;
 
@@ -87,7 +89,17 @@ export interface ContainerSpecInput {
   volumes: VolumeRecord[];
   /** Overrides the image's command (only when the user set one and the image did not bake it in). */
   command: string | null;
+  /** The image starts its own init as process 1 (see `bringsOwnInit`), so Docker's is left out. */
+  ownInit?: boolean;
 }
+
+/**
+ * s6-overlay images (every linuxserver.io image among them) start with `/init`, which refuses to run unless it is
+ * process 1: under Docker's own init they exit at once with "can only run as pid 1". A start command replaces the
+ * entrypoint, so then Docker's init is wanted again.
+ */
+export const bringsOwnInit = (image: ImageInspect | null, command: string | null): boolean =>
+  command === null && (image?.Config.Entrypoint?.[0] === '/init' || image?.Config.Cmd?.[0] === '/init');
 
 /** The Engine API create body for one application replica. Pure, so it is unit-tested directly. */
 export function appContainerSpec(input: ContainerSpecInput): Record<string, unknown> {
@@ -109,7 +121,7 @@ export function appContainerSpec(input: ContainerSpecInput): Record<string, unkn
     StopTimeout: STOP_TIMEOUT_SEC,
     HostConfig: {
       RestartPolicy: { Name: 'unless-stopped' },
-      Init: true,
+      Init: input.ownInit !== true,
       ...(app.memoryLimitMb === null ? {} : { Memory: app.memoryLimitMb * 1024 * 1024, MemorySwap: app.memoryLimitMb * 1024 * 1024 }),
       ...(app.cpuLimit === null ? {} : { NanoCpus: Math.round(app.cpuLimit * 1e9) }),
       PidsLimit: 4096,
@@ -437,7 +449,9 @@ export class Deployer {
       this.setAppStatus(app.id, 'deploying');
       this.emitDeployment(queued.id);
 
-      const { env, port, command } = this.runtime(app, queued, plan, exposedPort(await docker.inspectImage(image)), log);
+      const inspected = await docker.inspectImage(image);
+      const { env, port, command } = this.runtime(app, queued, plan, exposedPort(inspected), log);
+      const ownInit = bringsOwnInit(inspected, command);
 
       const network = projectNetwork(app.projectId);
       await docker.ensureNetwork(network, { [LABEL_MANAGED]: 'true', [LABEL_PROJECT]: app.projectId });
@@ -446,6 +460,7 @@ export class Deployer {
       await docker.connectNetwork(network, 'ploy-proxy');
       const volumes = stores.volumes.listForApplication(app.id);
       for (const volume of volumes) await docker.ensureVolume(volume.dockerVolume, { [LABEL_MANAGED]: 'true', [LABEL_APP]: app.id });
+      await this.adoptVolumes(docker, image, inspected, volumes, queued.id);
       if (volumes.length > 0 && app.replicas > 1) log.info('Note: replicas share the same volumes; make sure the app supports concurrent access');
 
       // Recreate strategy: the old version stops first (brief downtime, exclusive volume access).
@@ -455,13 +470,15 @@ export class Deployer {
         stoppedPrevious = true;
       }
 
+      await this.waitForServices(app, log, signal);
+
       // ---------------------------------------------------------- start
       log.stage('start', `Starting ${app.replicas} replica(s)${port === null ? '' : ` on port ${port}`}`);
       for (let replica = 0; replica < app.replicas; replica += 1) {
         throwIfAborted(signal);
         const name = appContainer(app, queued.id, replica);
         await docker.removeContainer(name, { force: true }); // leftover from an interrupted attempt
-        await docker.createContainer(name, appContainerSpec({ app, deploymentId: queued.id, replica, image, env, port, volumes, command }));
+        await docker.createContainer(name, appContainerSpec({ app, deploymentId: queued.id, replica, image, env, port, volumes, command, ownInit }));
         started.push(name);
         await docker.startContainer(name);
       }
@@ -801,6 +818,58 @@ export class Deployer {
     const result = await unpackUpload(archive, workDir);
     if (result.unwrapped !== null) log.info(`The archive holds a single folder "${result.unwrapped}"; its contents are the project root`);
     log.info(`✓ ${result.files} files (${humanBytes(result.bytes)})${result.skipped > 0 ? `, ${result.skipped} skipped (symlinks and system files)` : ''}`);
+  }
+
+  /**
+   * An image that runs as its own user cannot write to a new disk: Docker makes the disk root's, unless the image has a
+   * directory at that path to copy the owner from. So a disk that is still empty and root's is handed to the image's
+   * user. A numbered user needs no image of its own, so the proxy's image does it (the application's may have no shell);
+   * a named one is known only to the application's image, whose own `chown` then does it, when it has one.
+   */
+  private async adoptVolumes(docker: DockerClient, image: string, inspected: ImageInspect | null, volumes: VolumeRecord[], deploymentId: string): Promise<void> {
+    const user = inspected?.Config.User ?? '';
+    if (volumes.length === 0 || user === '' || /^(0|root)(:|$)/.test(user)) return;
+    const name = `ploy-own-${idPart(deploymentId, 12)}`;
+    const helper = /^\d+(:\d+)?$/.test(user) ? this.ctx.config.proxyImage : image;
+    // Mounted where no image has anything, so that nothing of the helper's is copied into the disk.
+    const mounts = volumes.map((volume, index) => ({ Type: 'volume', Source: volume.dockerVolume, Target: `/ploy-own/${index}` }));
+    try {
+      await docker.removeContainer(name, { force: true });
+      await docker.createContainer(name, {
+        Image: helper,
+        User: '0',
+        Entrypoint: ['sh', '-c'],
+        Cmd: ['for d; do [ "$(stat -c %u "$d")" = 0 ] && [ -z "$(ls -A "$d")" ] && chown "$OWNER" "$d"; done; true', 'sh', ...mounts.map((mount) => mount.Target)],
+        Env: [`OWNER=${user}`],
+        Labels: { [LABEL_MANAGED]: 'true' },
+        HostConfig: { NetworkMode: 'none', CapDrop: ['ALL'], CapAdd: ['CHOWN'], Mounts: mounts },
+      });
+      await docker.startContainer(name);
+      await docker.waitContainer(name, AbortSignal.timeout(60_000));
+    } catch {
+      // No shell in the image, or no `chown`: the application then reports itself what it cannot write.
+    } finally {
+      await docker.removeContainer(name, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Databases the application is linked to may still be coming up (a template creates them in the same request), and an
+   * application that gives up on its first refused connection would fail for nothing. Only a service on its way up is
+   * waited for: one that is stopped or failed stays so, and the application says itself what it cannot reach.
+   */
+  private async waitForServices(app: ApplicationRecord, log: LogWriter, signal: AbortSignal): Promise<void> {
+    const { stores } = this.ctx;
+    const starting = () =>
+      stores.links
+        .listForApplication(app.id)
+        .map((link) => stores.services.get(link.serviceId))
+        .filter((service) => service?.status === 'provisioning' || service?.status === 'restarting');
+    if (starting().length === 0) return;
+    log.info(`Waiting for ${starting().map((service) => service!.name).join(', ')} to be ready`);
+    // The service gives up on its own health check sooner than this; the limit only guards against a stuck record.
+    const deadline = Date.now() + SERVICE_WAIT_MS;
+    while (starting().length > 0 && Date.now() < deadline) await sleep(500, signal);
   }
 
   private async waitHealthy(

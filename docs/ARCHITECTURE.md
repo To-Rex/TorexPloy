@@ -120,6 +120,16 @@ DONE      eski image'lar retention (oxirgi N ta) bo'yicha GC'ga
 - **Switch'dan oldingi xato:** eski versiya trafikni xizmat qilishda davom etadi, yangi konteynerlar tozalanadi.
 - **Rollback:** avvalgi image bilan yangi deploy (build yo'q, bir necha soniyada).
 - **Strategiya:** `rolling` (default, zero-downtime) yoki `recreate` (volume'ni bir o'zi ishlatadigan ilovalar uchun).
+- **Ulangan bazalar:** START’dan oldin ilovaga ulangan servislar `provisioning` yoki `restarting` holatidan chiqishi
+  kutiladi (5 daqiqagacha): yangi baza bilan birga yaratilgan ilova tayyor boʻlmagan bazaga urilib yiqilmaydi.
+- **Init:** konteynerlar Docker’ning `init`i ostida ishlaydi, faqat image oʻz init’ini olib kelsa emas: entrypoint’i
+  yoki buyrugʻi `/init` boʻlgan image (s6-overlay: linuxserver.io, serversideup) 1-jarayon boʻlishi shart. Start
+  buyrugʻi berilgan boʻlsa, image’ning init’i ishlamaydi va Docker’niki qaytadi (`bringsOwnInit`).
+- **Yangi disk egasi:** image root boʻlmagan foydalanuvchi bilan ishlasa, yangi boʻsh disk root’niki boʻlib qoladi
+  (Docker egani faqat image’da shu yoʻl boʻlsa koʻchiradi). Shuning uchun birinchi startdan oldin bir martalik
+  konteyner boʻsh va root’ga tegishli diskni oʻsha foydalanuvchiga beradi: raqamli foydalanuvchi uchun proksi image’i
+  (ilova image’ida shell boʻlmasligi mumkin), nomli foydalanuvchi uchun ilovaning oʻz image’i. Maʼlumoti bor yoki
+  egasi boshqa diskka tegilmaydi (`adoptVolumes`).
 - **Recovery:** control-plane restart bo'lganda yarim qolgan deploy'lar `failed` deb belgilanadi va konteynerlari
   tozalanadi. Aktiv deploy konteynerlari yo'qolgan bo'lsa, qayta yaratiladi. Proxy config DB'dan qayta quriladi.
 - **Auto-restart:** Docker `unless-stopped` policy ishlatiladi. Docker events kuzatilib, crash-loop aniqlanadi va
@@ -148,6 +158,8 @@ o'zgaruvchilar, domenlar, loglar va terminal umumiy. Fayl panelda saqlanadi (`ra
 - O'zgaruvchilar `docker compose` CLI'ga muhit sifatida beriladi: fayldagi `${NOM}` shu orqali to'ladi, `.env` yozilmaydi.
 - `up --detach --build --remove-orphans`; keyin barcha servislar ishlab turishi (health-check bo'lsa, healthy) yoki
   bir martalik vazifa 0 kod bilan tugashi kutiladi. Xato bergan servis logining oxiri xatoga qo'shiladi.
+  Yoʻlda bir marta qayta ishga tushgan servis (bazasi hali tayyor boʻlmagan) xato emas: oxirgi qayta ishga
+  tushishidan keyin 20 soniya tinch tursa, joyiga tushgan hisoblanadi (`unsettled`).
 - Host darajasidagi imkoniyatlar (`privileged`, `network_mode: host`, host namespace'lar, xavfli `cap_add`,
   `devices`, mutlaq bind-mount, masalan `/var/run/docker.sock`) faqat admin ilovaga ruxsat bergandan keyin ishlaydi.
 - 80/443 portlarni hostga ochish taqiqlangan (proxy'niki); domen servis va portga biriktiriladi.
@@ -186,6 +198,19 @@ parollar nusxalanmaydi va servis bilan birga yangilanadi. Tasodifiy kalitlar o'r
 Hammasi bitta tranzaksiyada; tekshiruv o'tmasa, hech narsa yaratilmaydi. O'rnatilgandan keyin ilova
 oddiy ilova kabi tahrirlanadi. Har bir image va teg registrda tekshirilgan; test har bir `${...}` havolasi
 ulangan servisdan kelishini statik tekshiradi.
+
+**Stack** — bir necha konteynerli shablon (Immich, Authentik, Plane kabi). U oʻsha roʻyxatdagi yozuv, faqat
+`compose: { file, service }` bilan: fayl `templates/stacks/<id>.yml`da turadi va oʻrnatishda Compose ilovasi
+(5.2) yaratiladi, manzil esa `service`ning portiga boradi. Oddiy PostgreSQL, Redis kabi bazalar stack ichiga
+solinmaydi: ular platforma servisi sifatida yaratilib ulanadi (zaxira nusxa shu yerdan keladi), fayl ularni
+`${DB_PGHOST}` kabi oʻzgaruvchilar orqali oʻqiydi. Maxsus image kerak boʻlgandagina (pgvector, Immich’ning
+PostgreSQL’i) baza stack ichida, nomlangan volume bilan qoladi. Stack fayllarida host papkasi ham, ochiq port
+ham yoʻq, har bir image tegi koʻrsatilgan; buni test tekshiradi.
+
+**Logolar** `packages/web/public/template-logos/<id>.webp` da turadi (128 px, har biri 12 KB dan kichik) va panel
+bilan birga beriladi: tashqi CDN’ga soʻrov yoʻq. `templateLogos.ts` logosi yoʻq shablonlarni sanaydi (ularda
+bosh harf koʻrsatiladi), test esa har bir shablonda fayl borligini va ortiqcha fayl yoʻqligini tekshiradi.
+Manbalar va litsenziyalar `THIRD_PARTY_NOTICES.md`da.
 
 > MinIO Inc. hamjamiyat image'larini (Docker Hub, Quay) chiqarishni to'xtatdi, shuning uchun S3 servisi
 > `pgsty/minio` (qo'llab-quvvatlanadigan drop-in fork) bilan ishlaydi; health-check `curl` orqali.
@@ -1070,6 +1095,11 @@ mashinasiga panel k3s’ni oʻzi oʻrnatib, ikkinchisini klasterga qoʻshadi ham
 - Real Caddy: generatsiya qilingan config `caddy validate` va jonli routing/reload orqali tekshiriladi.
 - Terminal: haqiqiy HTTP server, haqiqiy WebSocket mijoz va hijack protokolini gapiradigan daemon (auth/origin/rol rad etishlari, klaviatura, resize, exit kodi).
 - Shablonlar: har bir `${...}` havolasi statik tekshiriladi; o'rnatish bazalar, havolalar, disk, manzil va deploy'ni yaratishi tekshiriladi.
+  Yangi shablonni haqiqiy serverda `scripts/live/templates.ts <id>` oʻrnatadi: deploy tugashini kutadi va ilova oʻz
+  manzilida proksi orqali javob berishini tekshiradi (health yoʻli boʻlsa oʻsha yerda, boʻlmasa `/`da; 404 va 5xx
+  javob emas). Faqat `https://` manzilda ishga tushadigan ilovalar (`HTTPS_ONLY`) sinov mashinasida oʻtkazib yuboriladi. `.github/workflows/templates.yml` buni `templates/**`
+  branchlarida yurgizadi: `main`ga nisbatan yangi shablonlarni (yoki commit xabaridagi `Check-templates: a b c` qatorini)
+  oʻntagacha mashinaga boʻlib beradi.
 - Bildirishnomalar: formatlash va escaping, host cheklovlari, imzolangan webhook yetkazish, obuna va takrorlarni bostirish.
 - Migratsiyalar: 1-versiyadagi baza ma'lumotlari bilan joyida yangilanadi; jadval qayta qurilishi (v4) bola yozuvlarni saqlaydi.
 - Compose: faylni qayta yozish (tarmoq, alias, merge key, host ruxsati, port cheklovi) va soxta `docker` CLI bilan dvigatel oqimi.

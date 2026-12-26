@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowLeft, Database, ExternalLink, Globe, HardDrive, Search, Sparkles } from 'lucide-react';
+import { ArrowLeft, Database, ExternalLink, Globe, HardDrive, Layers, Search, Sparkles } from 'lucide-react';
 import { installTemplateSchema, TEMPLATE_CATEGORIES, type ApplicationDto, type TemplateCategory, type TemplateDto } from '@ploy/shared';
 import { Dialog } from '../../components/Dialog.tsx';
 import { Button, EmptyState, Field, Input, Select, Skeleton } from '../../components/ui.tsx';
@@ -14,11 +14,15 @@ import { fieldErrors } from '../../lib/errors.ts';
 import { useAction } from '../../lib/mutate.ts';
 import { keys, useCatalog, useDockerServers, useTemplates } from '../../lib/queries.ts';
 import { validate } from '../../lib/validate.ts';
+import { templateLogo } from './templateLogos.ts';
 
 const TILE_COLORS = ['#2746C7', '#0C9A8A', '#B7791F', '#C73340', '#7A4FD0', '#2F7FC1', '#B85C38', '#4F8A3C', '#5B6478'];
 
-/** A lettermark tile: no third-party logos, still tells templates apart at a glance. */
+/** The template's logo; a lettermark tile where it has none (or the file did not load), which still tells templates apart at a glance. */
 export function TemplateMark({ template, size = 40 }: { template: Pick<TemplateDto, 'id' | 'name'>; size?: number }) {
+  const logo = templateLogo(template.id);
+  const [broken, setBroken] = useState(false);
+  if (logo !== null && !broken) return <img className="template-logo" src={logo} width={size} height={size} style={{ padding: Math.round(size * 0.12) }} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />;
   let hash = 0;
   for (const char of template.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   const letters = template.name
@@ -36,7 +40,7 @@ export function TemplateMark({ template, size = 40 }: { template: Pick<TemplateD
 type Shelf = TemplateCategory | 'all' | 'featured';
 
 function Gallery({ templates, onPick }: { templates: TemplateDto[] | undefined; onPick: (template: TemplateDto) => void }) {
-  const { m, formatBytes } = useI18n();
+  const { m, t, formatBytes } = useI18n();
   const catalog = useCatalog();
   const [query, setQuery] = useState('');
   const [shelf, setShelf] = useState<Shelf>('featured');
@@ -101,6 +105,12 @@ function Gallery({ templates, onPick }: { templates: TemplateDto[] | undefined; 
                     {serviceLabel(type)}
                   </span>
                 ))}
+                {template.containers > 1 && (
+                  <span className="row" style={{ gap: 4 }}>
+                    <Layers aria-hidden="true" />
+                    {t(m.templates.containers, { count: template.containers })}
+                  </span>
+                )}
                 <span>~{formatBytes(template.memoryMb * 1024 * 1024, template.memoryMb % 1024 === 0 || template.memoryMb < 1024 ? 0 : 1)} RAM</span>
               </span>
             </button>
@@ -156,7 +166,9 @@ export function TemplatesDialog({ projectId, open, onClose }: { projectId: strin
   const summary = useMemo(() => {
     if (picked === null) return [];
     return [
-      { icon: <Sparkles />, text: t(m.templates.createsApp, { name: name.trim() || picked.name, image: picked.image }) },
+      picked.containers > 1
+        ? { icon: <Layers />, text: t(m.templates.createsStack, { name: name.trim() || picked.name, count: picked.containers }) }
+        : { icon: <Sparkles />, text: t(m.templates.createsApp, { name: name.trim() || picked.name, image: picked.image }) },
       ...picked.services.map((type) => ({ icon: <Database />, text: t(m.templates.createsService, { type: serviceLabel(type) }) })),
       ...(picked.volumes > 0 ? [{ icon: <HardDrive />, text: plural(m.templates.createsVolume, picked.volumes) }] : []),
       { icon: <Globe />, text: domain.trim().length > 0 ? t(m.templates.createsCustomDomain, { domain: domain.trim().toLowerCase() }) : m.templates.createsDomain },

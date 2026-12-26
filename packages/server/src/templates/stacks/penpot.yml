@@ -1,0 +1,54 @@
+# Penpot: frontend, backend, exporter, admin console and MCP server. Without `enable-smtp` in PENPOT_FLAGS
+# mail is printed to the backend's log; add the flag and the PENPOT_SMTP_* variables to send it.
+x-flags: &flags
+  PENPOT_FLAGS: ${PENPOT_FLAGS}
+x-uri: &uri
+  PENPOT_PUBLIC_URI: ${PLOY_PUBLIC_URL}
+x-body-size: &body-size
+  PENPOT_HTTP_SERVER_MAX_BODY_SIZE: 367001600
+  PENPOT_HTTP_SERVER_MAX_MULTIPART_BODY_SIZE: 367001600
+x-secret-key: &secret-key
+  PENPOT_SECRET_KEY: ${PENPOT_SECRET_KEY}
+x-database: &database
+  PENPOT_DATABASE_URI: postgresql://${DB_PGHOST}:${DB_PGPORT}/${DB_PGDATABASE}
+  PENPOT_DATABASE_USERNAME: ${DB_PGUSER}
+  PENPOT_DATABASE_PASSWORD: ${DB_PGPASSWORD}
+services:
+  penpot-frontend:
+    image: penpotapp/frontend:2.18
+    volumes:
+      - assets:/opt/data/assets
+    depends_on:
+      - penpot-backend
+      - penpot-admin-console
+      - penpot-mcp
+      - penpot-exporter
+    environment:
+      <<: [*flags, *body-size, *uri]
+      PENPOT_ADMIN_CONSOLE_URI: http://penpot-admin-console:3000
+  penpot-backend:
+    image: penpotapp/backend:2.18
+    volumes:
+      - assets:/opt/data/assets
+    environment:
+      <<: [*flags, *uri, *body-size, *secret-key, *database]
+      PENPOT_ADMIN_CONSOLE_URI: http://penpot-admin-console:3000
+      PENPOT_REDIS_URI: ${CACHE_REDIS_URL}/0
+      PENPOT_OBJECTS_STORAGE_BACKEND: fs
+      PENPOT_OBJECTS_STORAGE_FS_DIRECTORY: /opt/data/assets
+      PENPOT_TELEMETRY_ENABLED: "false"
+  penpot-admin-console:
+    image: penpotapp/admin-console:2.18
+    environment:
+      <<: [*uri, *secret-key, *database]
+      PENPOT_INTERNAL_URI: http://penpot-frontend:8080
+  penpot-mcp:
+    image: penpotapp/mcp:2.18
+  penpot-exporter:
+    image: penpotapp/exporter:2.18
+    environment:
+      <<: [*flags, *secret-key, *uri]
+      PENPOT_INTERNAL_URI: http://penpot-frontend:8080
+      PENPOT_REDIS_URI: ${CACHE_REDIS_URL}/0
+volumes:
+  assets:

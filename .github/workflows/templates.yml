@@ -1,0 +1,89 @@
+# The templates of a change really start (scripts/live/templates.ts): the panel, installed by deploy/install.sh on a
+# clean machine, installs each one, waits for its deployment and asks it for a page through the proxy. The unit tests
+# only check that a template is well formed; an image that changed its port or its variables shows here.
+#
+# Which templates: the ids given when the run is started by hand; else the `Check-templates: a b c` line of the last commit
+# message; else the ids the catalog has that `main` does not. Push to a `templates/<name>` branch to try a change.
+name: templates
+
+on:
+  push:
+    branches: ['templates/**']
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: 'Template ids separated by spaces (empty: those new since main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: templates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Up to ten machines, the ids dealt out in turn.
+      - id: plan
+        env:
+          IDS: ${{ inputs.ids }}
+        run: |
+          set -eu
+          ids() { grep -o "^    id: '[^']*'" | sed "s/.*id: '//; s/'//" | sort; }
+          ids < packages/server/src/templates/catalog.ts > /tmp/all
+          if [ -z "$IDS" ]; then IDS=$(git log -1 --format=%B | sed -n 's/^Check-templates: *//p' | tr ',' ' '); fi
+          if [ -z "$IDS" ]; then
+            git show origin/main:packages/server/src/templates/catalog.ts | ids > /tmp/old
+            IDS=$(comm -13 /tmp/old /tmp/all | tr '\n' ' ')
+          fi
+          # A wrong id fails here, before ten machines install the panel for nothing.
+          for id in $IDS; do grep -qx "$id" /tmp/all || { echo "No template is called $id"; exit 1; }; done
+          echo "Templates: $IDS"
+          shards=$(printf '%s\n' $IDS | awk -v n=10 'NF { s[NR % n] = s[NR % n] " " $0 } END { printf "["; sep = ""; for (i = 0; i < n; i++) if (s[i] != "") { sub(/^ /, "", s[i]); printf "%s\"%s\"", sep, s[i]; sep = "," } printf "]" }')
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  templates:
+    needs: plan
+    if: needs.plan.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        ids: ${{ fromJSON(needs.plan.outputs.shards) }}
+    name: templates (${{ strategy.job-index }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The hosted machine may have a web server of its own on the ports the panel's proxy needs.
+      - name: Free ports 80 and 443
+        run: |
+          sudo systemctl stop nginx apache2 2>/dev/null || true
+          sudo fuser -k 80/tcp 443/tcp || true
+      # Some images are several gigabytes; the toolchains the machine comes with are not needed here.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install the panel
+        run: sudo sh deploy/install.sh
+      - name: Install the templates
+        env:
+          IDS: ${{ matrix.ids }}
+        run: node scripts/live/templates.ts $IDS
+      - name: What the panel logged
+        if: failure()
+        run: docker ps -a; docker logs --tail 200 ploy-control

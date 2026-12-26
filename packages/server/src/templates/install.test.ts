@@ -4,14 +4,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createVolumeSchema, ENV_KEY_RE, TEMPLATE_CATEGORIES } from '@ploy/shared';
+import { transformCompose } from '../compose/transform.ts';
 import { resolveAppEnv } from '../deploy/env.ts';
 import { AppError } from '../lib/errors.ts';
 import { createContext } from '../main.ts';
 import { catalogEntry, linkEnv } from '../services/catalog.ts';
-import { TEMPLATES, templateBase64, templateHex, templateSecret, type TemplateContext } from './catalog.ts';
+import { findTemplate, TEMPLATES, templateBase64, templateHex, templateSecret, type TemplateContext } from './catalog.ts';
 import { installTemplate } from './install.ts';
 
 const REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+/** What Compose interpolates in a file: `${NAME}` and `${NAME:-default}`, but not the escaped `${NAME}`. */
+const INTERPOLATED = /(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}/g;
 
 const sample: TemplateContext = {
   url: 'https://app.example.uz',
@@ -57,6 +60,26 @@ test('every template is well-formed and every ${reference} resolves', () => {
     // Paths open in the browser; the shell expands `$VAR` in commands but `${REF}` is only resolved in variables.
     if ('path' in template.access && template.access.path !== undefined) assert.match(template.access.path, /^\//, `${template.id}: access path`);
     if (template.command !== undefined) assert.ok(!template.command.includes('${'), `${template.id}: command uses $VAR, not references`);
+    if (template.compose !== undefined) {
+      const { file, service } = template.compose;
+      assert.deepEqual(template.volumes, [], `${template.id}: a stack names its volumes in its file`);
+      assert.equal(template.command, undefined, `${template.id}: a stack's commands are in its file`);
+      const stack = transformCompose({ source: file, projectNetwork: 'net', aliasPrefix: template.id, labels: {} });
+      // The proxy is the only way in, and nothing of the host is mounted.
+      assert.deepEqual(stack.hostAccess, [], `${template.id} reaches the host`);
+      assert.equal(stack.relativeBinds, false, `${template.id} mounts a directory of the project`);
+      assert.ok(stack.services.length > 1, `${template.id}: one container is an ordinary template`);
+      assert.equal(stack.services.find((entry) => entry.name === service)?.image, template.image, `${template.id}: the address leads to ${service}`);
+      for (const entry of stack.services) {
+        assert.deepEqual(entry.publishedPorts, [], `${template.id}: ${entry.name} publishes a port`);
+        assert.match(entry.image ?? '', /:[A-Za-z0-9._-]+$/, `${template.id}: ${entry.name} pins a tag`);
+      }
+      // Compose reads the app's variables (links included) and what the engine adds; the address only when there is one for sure.
+      const known = new Set([...provided, 'PLOY_APP', ...(template.needsUrl ? ['PLOY_PUBLIC_URL'] : [])]);
+      for (const [, name] of file.matchAll(INTERPOLATED)) assert.ok(known.has(name!), `${template.id}: the file reads unknown ${name}`);
+      // And every variable the template generates is one the file reads.
+      for (const key of Object.keys(env)) assert.ok(file.includes(`\${${key}}`), `${template.id}: nothing reads ${key}`);
+    }
     assert.match(template.website, /^https:\/\//, template.id);
     assert.ok(template.memoryMb >= 32 && template.memoryMb <= 8192, template.id);
     // Templates that put the address into their variables must insist on one, or guard against its absence.
@@ -65,7 +88,8 @@ test('every template is well-formed and every ${reference} resolves', () => {
       for (const [key, value] of Object.entries(withoutUrl)) assert.ok(!value.includes('null'), `${template.id}: ${key} tolerates a missing address or sets needsUrl`);
     }
   }
-  assert.ok(TEMPLATES.length >= 100, 'the gallery is well stocked');
+  assert.ok(TEMPLATES.length >= 250, 'the gallery is well stocked');
+  assert.ok(TEMPLATES.filter((template) => template.compose !== undefined).length >= 10, 'stacks are on offer');
   assert.ok(TEMPLATES.filter((template) => template.featured === true).length >= 8, 'some templates are featured');
 });
 
@@ -141,11 +165,43 @@ test('installing n8n creates a linked database, a volume, variables, an address 
     assert.equal(application.startCommand, null);
 
     // An image whose entrypoint needs arguments gets its start command; the shell expands `$VAR` at start.
-    const dufs = installTemplate(h.ctx, h.project, h.user, { templateId: 'dufs', serverId: h.server.id });
-    assert.equal(dufs.application.startCommand, '/bin/dufs /data -A -a "admin:$DUFS_PASSWORD@/:rw"');
+    const metrics = installTemplate(h.ctx, h.project, h.user, { templateId: 'victoria-metrics', serverId: h.server.id });
+    assert.equal(metrics.application.startCommand, '/victoria-metrics-prod -storageDataPath=/victoria-metrics-data -httpAuth.username=admin -httpAuth.password="$VM_PASSWORD"');
     const keys = templateHex(16);
     assert.match(keys, /^[0-9a-f]{32}$/);
     assert.match(templateBase64(32), /^[A-Za-z0-9+/]{43}=$/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a stack is installed as a Compose application whose address leads to one of its services', async () => {
+  const h = await harness();
+  try {
+    const { stores } = h.ctx;
+    stores.servers.setPublicIp(h.server.id, '203.0.113.7');
+    const template = findTemplate('n8n-queue')!;
+    const { application, services, deployment } = installTemplate(h.ctx, h.project, h.user, { templateId: 'n8n-queue', serverId: h.server.id, name: 'Flows' });
+
+    assert.equal(application.kind, 'compose');
+    assert.equal(application.sourceType, 'raw');
+    assert.equal(application.composeFile, template.compose!.file);
+    assert.equal(application.image, null);
+    assert.equal(application.templateId, 'n8n-queue');
+    assert.equal(deployment.applicationId, application.id);
+    // The file names its own volumes; the databases are the platform's, linked as for any template.
+    assert.deepEqual(stores.volumes.listForApplication(application.id), []);
+    assert.deepEqual(services.map((service) => [service.name, service.type]), [['Flows-db', 'postgres'], ['Flows-redis', 'redis']]);
+    assert.deepEqual(stores.links.listForApplication(application.id).map((link) => link.prefix).sort(), ['CACHE_', 'DB_']);
+
+    const [domain] = stores.domains.listForApplication(application.id);
+    assert.deepEqual([domain!.serviceName, domain!.port], ['n8n', 5678]);
+    // What Compose interpolates into the file at deploy time.
+    const resolved = resolveAppEnv(stores, stores.applications.get(application.id)!).env;
+    assert.equal(resolved.DB_PGHOST, services[0]!.slug);
+    assert.equal(resolved.CACHE_REDIS_PASSWORD, services[1]!.credentials.password);
+    assert.equal(resolved.N8N_HOST, domain!.host);
+    assert.equal(resolved.N8N_PROTOCOL, 'http');
   } finally {
     await h.close();
   }

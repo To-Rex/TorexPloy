@@ -1,0 +1,36 @@
+# Automatisch: the application and the worker that runs the flows.
+x-automatisch: &automatisch
+  image: automatischio/automatisch:0.15.0
+  volumes:
+    - storage:/automatisch/storage
+  environment: &environment
+    HOST: ${APP_HOST}
+    PROTOCOL: ${APP_PROTOCOL}
+    PORT: "3000"
+    API_URL: ${PLOY_PUBLIC_URL}
+    WEB_APP_URL: ${PLOY_PUBLIC_URL}
+    WEBHOOK_URL: ${PLOY_PUBLIC_URL}
+    APP_ENV: production
+    REDIS_HOST: ${CACHE_REDIS_HOST}
+    REDIS_PORT: ${CACHE_REDIS_PORT}
+    REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD}
+    POSTGRES_HOST: ${DB_PGHOST}
+    POSTGRES_PORT: ${DB_PGPORT}
+    POSTGRES_DATABASE: ${DB_PGDATABASE}
+    POSTGRES_USERNAME: ${DB_PGUSER}
+    POSTGRES_PASSWORD: ${DB_PGPASSWORD}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+    WEBHOOK_SECRET_KEY: ${WEBHOOK_SECRET_KEY}
+    APP_SECRET_KEY: ${APP_SECRET_KEY}
+services:
+  main:
+    <<: *automatisch
+  worker:
+    <<: *automatisch
+    depends_on:
+      - main
+    environment:
+      <<: *environment
+      WORKER: "true"
+volumes:
+  storage:

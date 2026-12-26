@@ -1,0 +1,46 @@
+# AFFiNE: the server, a job that migrates the database before every start, and a PostgreSQL with pgvector.
+x-affine: &affine
+  image: ghcr.io/toeverything/affine:stable
+  volumes:
+    - storage:/root/.affine/storage
+    - config:/root/.affine/config
+  environment:
+    REDIS_SERVER_HOST: ${CACHE_REDIS_HOST}
+    REDIS_SERVER_PORT: ${CACHE_REDIS_PORT}
+    REDIS_SERVER_PASSWORD: ${CACHE_REDIS_PASSWORD}
+    DATABASE_URL: postgresql://affine:${DB_PASSWORD}@affine-pgvector:5432/affine
+    AFFINE_SERVER_EXTERNAL_URL: ${PLOY_PUBLIC_URL}
+    AFFINE_INDEXER_ENABLED: "false"
+services:
+  affine:
+    <<: *affine
+    depends_on:
+      affine-pgvector:
+        condition: service_healthy
+      affine-migration:
+        condition: service_completed_successfully
+  affine-migration:
+    <<: *affine
+    restart: "no"
+    command: ["sh", "-c", "node ./scripts/self-host-predeploy.js"]
+    depends_on:
+      affine-pgvector:
+        condition: service_healthy
+  affine-pgvector:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: affine
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: affine
+      POSTGRES_INITDB_ARGS: --data-checksums
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "affine", "-d", "affine"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - database:/var/lib/postgresql/data
+volumes:
+  storage:
+  config:
+  database:

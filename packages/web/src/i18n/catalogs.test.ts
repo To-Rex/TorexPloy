@@ -6,6 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { LOCALE_INFO, LOCALES, type Locale } from '@ploy/shared';
 import { toUzbekNewLatin, transliterateTree } from '@ploy/shared/transliterate';
 import type { GuideContent } from '../guide/types.ts';
@@ -143,4 +144,13 @@ test('dates, relative times and numbers in each language', () => {
   assert.deepEqual(newLatin, transliterateTree(latin, toUzbekNewLatin), 'the new Latin pack is the Latin one, converted');
   assert.equal(formatPackDate(formatPack('uz-new')!, at, { dateStyle: 'full', timeZone: 'Asia/Tashkent' }), 'seşanba, 24-noyabr, 2026');
   assert.equal(formatGroupedNumber(1234567.5, { maximumFractionDigits: 1 }), '1 234 567,5');
+});
+
+test('every template of the gallery has a description', () => {
+  // The gallery lives in the server; its ids are read as text, the way the dialog looks them up.
+  const source = readFileSync(new URL('../../../server/src/templates/catalog.ts', import.meta.url), 'utf8');
+  const ids = [...source.matchAll(/^    id: '([^']+)',$/gm)].map((match) => match[1]!);
+  assert.ok(ids.length >= 250, 'the ids were found');
+  const described = uz.templates.descriptions as Record<string, string>;
+  assert.deepEqual(ids.filter((id) => described[id] === undefined), []);
 });

@@ -18,7 +18,8 @@ import { AppError } from '../lib/errors.ts';
 import { readTar } from '../lib/tar.ts';
 import { createContext } from '../main.ts';
 import type { Context } from '../context.ts';
-import { DockerClient } from '../docker/client.ts';
+import { DockerClient, type ImageInspect } from '../docker/client.ts';
+import { bringsOwnInit } from './deployer.ts';
 import { generateToken } from '../lib/crypto.ts';
 
 interface FakeContainer {
@@ -43,6 +44,12 @@ class FakeDocker {
   readonly unhealthyDeployments = new Set<string>();
   /** Image pulls with the `X-Registry-Auth` header each one carried. */
   readonly pulls: { image: string; auth: string | null }[] = [];
+  /** Images whose entrypoint is not the default: name → entrypoint. */
+  readonly entrypoints = new Map<string, string[]>();
+  /** Images that run as a user of their own: name → user. */
+  readonly users = new Map<string, string>();
+  /** What every one-off container that hands a disk to the image's user was created with. */
+  readonly adoptions: Record<string, unknown>[] = [];
 
   private isDown(host: string): boolean {
     const container = this.find(host);
@@ -109,10 +116,13 @@ class FakeDocker {
       const name = decodeURIComponent(image[1]!);
       if (!this.images.has(name)) return { status: 404, json: { message: `No such image: ${name}` } };
       if (image[2] === 'tag') {
-        this.images.add(`${url.searchParams.get('repo')}:${url.searchParams.get('tag')}`);
+        const tagged = `${url.searchParams.get('repo')}:${url.searchParams.get('tag')}`;
+        this.images.add(tagged);
+        if (this.entrypoints.has(name)) this.entrypoints.set(tagged, this.entrypoints.get(name)!);
+        if (this.users.has(name)) this.users.set(tagged, this.users.get(name)!);
         return { status: 201 };
       }
-      return { status: 200, json: { Id: `sha256:${name}`, RepoTags: [name], Size: 1, Created: '', Config: { ExposedPorts: { '80/tcp': {} } } } };
+      return { status: 200, json: { Id: `sha256:${name}`, RepoTags: [name], Size: 1, Created: '', Config: { ExposedPorts: { '80/tcp': {} }, Entrypoint: this.entrypoints.get(name) ?? null, User: this.users.get(name) ?? '' } } };
     }
     const removeImage = /^\/images\/(.+)$/.exec(path);
     if (removeImage !== null && method === 'DELETE') {
@@ -125,6 +135,7 @@ class FakeDocker {
       if (this.containers.has(name)) return { status: 409, json: { message: `Conflict. The container name "/${name}" is already in use` } };
       const networking = (parsed.NetworkingConfig as { EndpointsConfig?: Record<string, { Aliases?: string[] }> } | undefined)?.EndpointsConfig ?? {};
       this.seq += 1;
+      if (name.startsWith('ploy-own-')) this.adoptions.push(parsed);
       this.containers.set(name, {
         Id: `c${String(this.seq).padStart(11, '0')}`,
         Name: name,
@@ -185,6 +196,8 @@ class FakeDocker {
         case 'archive':
           if (container.Name === 'ploy-proxy') this.proxyConfigs.push(readTar(body)[0]!.content.toString('utf8'));
           return { status: 200 };
+        case 'wait':
+          return { status: 200, json: { StatusCode: 0 } };
         case 'logs':
           return { status: 200, raw: this.frame(1, `${new Date().toISOString()} listening\n`) };
         case undefined:
@@ -335,6 +348,7 @@ test('a deployment pulls, starts, health-checks, switches traffic and drains the
     const host = container.spec.HostConfig as Record<string, unknown>;
     assert.deepEqual(host.CapDrop, ['ALL']);
     assert.deepEqual(host.SecurityOpt, ['no-new-privileges:true']);
+    assert.equal(host.Init, true, 'an ordinary image runs under an init that reaps its children');
 
     const config = JSON.parse(docker.proxyConfigs.at(-1)!) as { apps: { http: { servers: { https: { routes: { match?: { host: string[] }[]; handle: { handler: string; upstreams?: { dial: string }[] }[] }[] } } } } };
     const route = config.apps.http.servers.https.routes.find((candidate) => candidate.match?.[0]?.host.includes('shop.example.uz'))!;
@@ -383,6 +397,99 @@ test('a failing health check never touches the running version', async () => {
     const lastConfig = docker.proxyConfigs.at(-1)!;
     assert.equal(docker.proxyConfigs.length, configsBefore, 'proxy config was never switched');
     assert.match(lastConfig, new RegExp(goodContainers[0]!));
+  } finally {
+    await cleanup();
+  }
+});
+
+test('an image that starts its own init (s6-overlay) is not put under another one', async () => {
+  const { ctx, docker, cleanup } = await setup();
+  try {
+    docker.entrypoints.set('lscr.io/linuxserver/bookstack:latest', ['/init']);
+    const { app } = createApp(ctx, 'lscr.io/linuxserver/bookstack:latest');
+    const init = async () => {
+      const deployment = ctx.deployer.enqueue({ app: ctx.stores.applications.get(app.id)!, trigger: 'manual', createdBy: null });
+      assert.equal(await settle(ctx, deployment.id), 'succeeded', ctx.stores.deployments.get(deployment.id)!.errorMessage ?? '');
+      return (docker.containers.get(ctx.stores.deployments.get(deployment.id)!.containers[0]!)!.spec.HostConfig as Record<string, unknown>).Init;
+    };
+    assert.equal(await init(), false, '/init must be process 1');
+    // A start command replaces the entrypoint, so the image's init does not run and Docker's is wanted again.
+    ctx.stores.applications.update(app.id, { startCommand: 'php -S 0.0.0.0:80' });
+    assert.equal(await init(), true);
+    // The same init, started by an entrypoint script that hands over to the image's command (serversideup images).
+    assert.equal(bringsOwnInit({ Config: { Entrypoint: ['docker-php-serversideup-entrypoint'], Cmd: ['/init'] } } as ImageInspect, null), true);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a new disk is handed to the user the image runs as; an image that runs as root needs nothing', async () => {
+  const { ctx, docker, cleanup } = await setup();
+  try {
+    docker.users.set('vikunja/vikunja:latest', '1000');
+    const { app } = createApp(ctx, 'vikunja/vikunja:latest');
+    const volume = ctx.stores.volumes.create(app.id, 'files', '/app/vikunja/files', 'ploy-vol-files-test');
+    const deploy = async (id: string) => {
+      const deployment = ctx.deployer.enqueue({ app: ctx.stores.applications.get(id)!, trigger: 'manual', createdBy: null });
+      assert.equal(await settle(ctx, deployment.id), 'succeeded', ctx.stores.deployments.get(deployment.id)!.errorMessage ?? '');
+    };
+    await deploy(app.id);
+    assert.equal(docker.adoptions.length, 1);
+    const [adoption] = docker.adoptions as [{ Image: string; User: string; Env: string[]; Cmd: string[]; HostConfig: { Mounts: { Source: string; Target: string }[]; CapAdd: string[] } }];
+    assert.equal(adoption.Image, ctx.config.proxyImage, 'a numbered user needs no shell in the application image');
+    assert.equal(adoption.User, '0');
+    assert.deepEqual(adoption.Env, ['OWNER=1000']);
+    assert.equal(adoption.Cmd.at(-1), '/ploy-own/0');
+    assert.deepEqual(adoption.HostConfig.Mounts, [{ Type: 'volume', Source: volume.dockerVolume, Target: '/ploy-own/0' }]);
+    assert.deepEqual(adoption.HostConfig.CapAdd, ['CHOWN']);
+    assert.equal([...docker.containers.keys()].some((name) => name.startsWith('ploy-own-')), false, 'the one-off container is removed');
+
+    // A named user is known only to the application's own image.
+    docker.users.set('grafana/grafana:latest', 'grafana');
+    ctx.stores.applications.update(app.id, { image: 'grafana/grafana:latest' });
+    await deploy(app.id);
+    assert.equal(docker.adoptions.length, 2);
+    assert.deepEqual((docker.adoptions[1] as { Env: string[] }).Env, ['OWNER=grafana']);
+    assert.notEqual((docker.adoptions[1] as { Image: string }).Image, ctx.config.proxyImage);
+
+    // nginx:alpine runs as root.
+    ctx.stores.applications.update(app.id, { image: 'nginx:alpine' });
+    await deploy(app.id);
+    assert.equal(docker.adoptions.length, 2);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a deployment waits for a linked database that is still starting', async () => {
+  const { ctx, cleanup } = await setup();
+  try {
+    const { app, project } = createApp(ctx);
+    const service = ctx.stores.services.create({
+      id: 'svc_startingdb',
+      projectId: project.id,
+      teamId: project.teamId,
+      serverId: app.serverId,
+      name: 'Web-db',
+      slug: 'web-db',
+      type: 'postgres',
+      version: '17',
+      credentials: { username: 'app', password: 'secret', database: 'app' },
+      internalPort: 5432,
+      containerName: 'ploy-db-web-db-test',
+      volumeName: 'ploy-db-web-db-test',
+      memoryLimitMb: null,
+    });
+    ctx.stores.links.create(app.id, service.id, 'DB_');
+    assert.equal(ctx.stores.services.get(service.id)!.status, 'provisioning');
+
+    const deployment = ctx.deployer.enqueue({ app, trigger: 'manual', createdBy: null });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(ctx.stores.deployments.get(deployment.id)!.status, 'deploying');
+    assert.deepEqual(ctx.stores.deployments.get(deployment.id)!.containers, [], 'nothing starts before the database is ready');
+
+    ctx.stores.services.setStatus(service.id, 'running');
+    assert.equal(await settle(ctx, deployment.id), 'succeeded', ctx.stores.deployments.get(deployment.id)!.errorMessage ?? '');
   } finally {
     await cleanup();
   }

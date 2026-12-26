@@ -1,0 +1,57 @@
+# NetBox: the application and its background worker. The first start migrates the database for several
+# minutes, hence the long start period: a check that passes earlier ends it at once.
+x-netbox: &netbox
+  image: docker.io/netboxcommunity/netbox:v4.7-5.1.2
+  user: "netbox:root"
+  volumes:
+    - media:/opt/netbox/netbox/media
+    - reports:/opt/netbox/netbox/reports
+    - scripts:/opt/netbox/netbox/scripts
+  environment:
+    DB_HOST: ${DB_PGHOST}
+    DB_PORT: ${DB_PGPORT}
+    DB_NAME: ${DB_PGDATABASE}
+    DB_USER: ${DB_PGUSER}
+    DB_PASSWORD: ${DB_PGPASSWORD}
+    REDIS_HOST: ${CACHE_REDIS_HOST}
+    REDIS_PORT: ${CACHE_REDIS_PORT}
+    REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD}
+    REDIS_DATABASE: "0"
+    REDIS_SSL: "false"
+    REDIS_CACHE_HOST: ${CACHE_REDIS_HOST}
+    REDIS_CACHE_PORT: ${CACHE_REDIS_PORT}
+    REDIS_CACHE_PASSWORD: ${CACHE_REDIS_PASSWORD}
+    REDIS_CACHE_DATABASE: "1"
+    REDIS_CACHE_SSL: "false"
+    SECRET_KEY: ${SECRET_KEY}
+    API_TOKEN_PEPPER_1: ${API_TOKEN_PEPPER_1}
+    CSRF_TRUSTED_ORIGINS: ${PLOY_PUBLIC_URL}
+    SKIP_SUPERUSER: "false"
+    SUPERUSER_NAME: admin
+    SUPERUSER_EMAIL: ${SUPERUSER_EMAIL}
+    SUPERUSER_PASSWORD: ${SUPERUSER_PASSWORD}
+    MEDIA_ROOT: /opt/netbox/netbox/media
+    GRAPHQL_ENABLED: "true"
+    WEBHOOKS_ENABLED: "true"
+    METRICS_ENABLED: "false"
+services:
+  netbox:
+    <<: *netbox
+    healthcheck:
+      test: /opt/netbox/health.sh
+      start_period: 900s
+      timeout: 3s
+      interval: 15s
+  netbox-worker:
+    <<: *netbox
+    depends_on:
+      netbox:
+        condition: service_healthy
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+volumes:
+  media:
+  reports:
+  scripts:

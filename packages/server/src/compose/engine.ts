@@ -39,8 +39,23 @@ const RAW_FILE = 'docker-compose.yml';
 const POLL_MS = 2_000;
 /** Everything must look healthy for this long before the deploy counts as done. */
 const STABLE_MS = 6_000;
+/**
+ * A service that restarted on its way up must stay up this long before it counts: twice what Docker itself takes for a
+ * start that held. Restarting until the database answers is how a stack usually comes together, so one restart is no
+ * failure; a crash loop is told apart by never staying up.
+ */
+export const RESTARTED_STABLE_MS = 20_000;
 /** Upper bound for syncing a project directory to an SSH server (bind mounts need the files there). */
 const SYNC_LIMIT_BYTES = 50 * 1024 * 1024;
+
+/** What keeps one running-or-not container of a stack from counting as settled, null when nothing does. `calmMs`: how long its restart count has stood still. */
+export function unsettled(container: Pick<ComposeContainer, 'state' | 'health' | 'restartCount'>, calmMs: number): string | null {
+  if (container.state === 'restarting' || (container.restartCount > 0 && calmMs < RESTARTED_STABLE_MS)) return 'restarting';
+  if (container.state !== 'running') return container.state;
+  if (container.health === 'starting') return 'health check starting';
+  if (container.health === 'unhealthy') return 'unhealthy';
+  return null;
+}
 
 export function composeProject(app: { id: string; slug: string }): string {
   return `ploy-${app.slug.slice(0, 30).replace(/-+$/, '')}-${idPart(app.id, 6)}`;
@@ -250,6 +265,8 @@ export class ComposeEngine {
     const deadline = Date.now() + Math.max(30, app.healthCheckTimeoutSec) * 1000;
     let stableSince: number | null = null;
     let lastProblem = '';
+    // When each container's restart count last changed, by this process's clock (a server's own may differ).
+    const restarts = new Map<string, { count: number; at: number }>();
     while (Date.now() < deadline) {
       if (signal.aborted) throw new AppError('bad_request', 'Cancelled');
       const current = await this.containers(app, docker);
@@ -266,10 +283,9 @@ export class ComposeEngine {
             const tail = await this.tail(docker, container.name);
             throw new AppError('bad_request', `Service ${service} exited with code ${container.exitCode ?? '?'}${tail.length > 0 ? `: ${tail}` : ''}`, { params: { reason: 'crash' } });
           }
-          if (container.state === 'restarting' || container.restartCount > 0) problems.push(`${service}: restarting`);
-          else if (container.state !== 'running') problems.push(`${service}: ${container.state}`);
-          else if (container.health === 'starting') problems.push(`${service}: health check starting`);
-          else if (container.health === 'unhealthy') problems.push(`${service}: unhealthy`);
+          if (restarts.get(container.name)?.count !== container.restartCount) restarts.set(container.name, { count: container.restartCount, at: Date.now() });
+          const problem = unsettled(container, Date.now() - restarts.get(container.name)!.at);
+          if (problem !== null) problems.push(`${service}: ${problem}`);
         }
       }
       if (problems.length === 0) {

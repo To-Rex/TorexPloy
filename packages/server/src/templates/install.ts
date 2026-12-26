@@ -36,31 +36,33 @@ export function installTemplate(ctx: Context, project: ProjectRecord, user: User
   }
 
   const name = (input.name ?? template.name).slice(0, 48);
+  const stack = template.compose;
   return stores.db.transaction(() => {
+    const source = { githubInstallationId: null, repository: null, gitUrl: null, branch: null, templateId: template.id, sealedHookToken: ctx.secrets.seal(generateToken(24), 'hook') };
     const created = stores.applications.create({
       projectId: project.id,
       teamId: project.teamId,
       serverId: server.id,
       name,
-      slug: stores.projects.uniqueResourceSlug(project.id, name, 'app'),
-      kind: 'web',
-      sourceType: 'image',
-      githubInstallationId: null,
-      repository: null,
-      gitUrl: null,
-      branch: null,
-      image: template.image,
-      port: template.port,
-      templateId: template.id,
-      sealedHookToken: ctx.secrets.seal(generateToken(24), 'hook'),
+      slug: stores.projects.uniqueResourceSlug(project.id, name, stack === undefined ? 'app' : 'stack'),
+      ...(stack === undefined ? { kind: 'web', sourceType: 'image', image: template.image, port: template.port } : { kind: 'compose', sourceType: 'raw', image: null, composeFile: stack.file }),
+      ...source,
     });
-    const application = stores.applications.update(created.id, { healthCheckPath: template.healthCheckPath, healthCheckTimeoutSec: template.healthCheckTimeoutSec, startCommand: template.command ?? null });
+    const application = stores.applications.update(
+      created.id,
+      // A stack recreates what changed, as every Compose application does; its services carry their own health checks.
+      stack === undefined
+        ? { healthCheckPath: template.healthCheckPath, healthCheckTimeoutSec: template.healthCheckTimeoutSec, startCommand: template.command ?? null }
+        : { strategy: 'recreate', healthCheckTimeoutSec: template.healthCheckTimeoutSec },
+    );
 
     const domain =
       input.domain === undefined
         ? generateDomain(ctx, application, project)
         : stores.domains.create({ applicationId: application.id, teamId: application.teamId, host: input.domain, https: true, port: null, isGenerated: false });
     if (input.domain !== undefined && domain !== null) ctx.domains.followUp(domain.id);
+    // The address of a stack leads to one of its services.
+    if (stack !== undefined && domain !== null) stores.domains.update(domain.id, { port: template.port, serviceName: stack.service });
 
     const services = template.services.map((spec) => {
       const service = ctx.services.create(project, { type: spec.type, version: spec.version, name: `${name}-${spec.key}`, serverId: server.id });

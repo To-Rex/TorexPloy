@@ -1,0 +1,38 @@
+# n8n in queue mode: the main instance takes the webhooks and the editor, the worker runs the executions.
+# More workers: raise the worker's replicas in this file.
+x-n8n: &n8n
+  image: n8nio/n8n:stable
+  volumes:
+    - data:/home/node/.n8n
+  environment:
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: ${DB_PGHOST}
+    DB_POSTGRESDB_PORT: ${DB_PGPORT}
+    DB_POSTGRESDB_DATABASE: ${DB_PGDATABASE}
+    DB_POSTGRESDB_USER: ${DB_PGUSER}
+    DB_POSTGRESDB_PASSWORD: ${DB_PGPASSWORD}
+    EXECUTIONS_MODE: queue
+    QUEUE_BULL_REDIS_HOST: ${CACHE_REDIS_HOST}
+    QUEUE_BULL_REDIS_PORT: ${CACHE_REDIS_PORT}
+    QUEUE_BULL_REDIS_PASSWORD: ${CACHE_REDIS_PASSWORD}
+    OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "true"
+    N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+    N8N_HOST: ${N8N_HOST}
+    N8N_PORT: "5678"
+    N8N_PROTOCOL: ${N8N_PROTOCOL}
+    WEBHOOK_URL: ${PLOY_PUBLIC_URL}/
+    N8N_PROXY_HOPS: "1"
+    N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE}
+    N8N_RUNNERS_ENABLED: "true"
+    N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+    GENERIC_TIMEZONE: ${GENERIC_TIMEZONE}
+services:
+  n8n:
+    <<: *n8n
+  n8n-worker:
+    <<: *n8n
+    command: worker
+    depends_on:
+      - n8n
+volumes:
+  data:

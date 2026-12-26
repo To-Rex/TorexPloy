@@ -183,8 +183,9 @@ export function createHttpApp(ctx: Context): Hono<Env> {
     const headers: Record<string, string> = {
       'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
       'Content-Length': String(info.size),
-      // Hashed assets never change; the shell must always be revalidated to pick up a new release.
-      'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+      // Hashed assets never change; the shell must always be revalidated to pick up a new release. Template logos keep
+      // their names across releases and there are hundreds of them: a day of reuse spares the gallery those requests.
+      'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : requested.startsWith('template-logos/') ? 'public, max-age=86400' : 'no-cache',
     };
     return new Response(Readable.toWeb(createReadStream(file)) as ReadableStream, { headers });
   });

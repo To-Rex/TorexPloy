@@ -1,0 +1,32 @@
+# Karakeep: the application, a headless Chrome that fetches the pages and Meilisearch for full-text search.
+services:
+  web:
+    image: ghcr.io/karakeep-app/karakeep:release
+    volumes:
+      - data:/data
+    environment:
+      MEILI_ADDR: http://karakeep-search:7700
+      BROWSER_WEB_URL: http://karakeep-chrome:9222
+      DATA_DIR: /data
+      NEXTAUTH_URL: ${PLOY_PUBLIC_URL}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+  karakeep-chrome:
+    image: ghcr.io/karakeep-app/karakeep-chrome:release
+    init: true
+    command:
+      - --disable-gpu
+      - --disable-dev-shm-usage
+      - --hide-scrollbars
+      - --disable-blink-features=AutomationControlled
+      - --window-size=1440,900
+  karakeep-search:
+    image: getmeili/meilisearch:v1.55.0
+    environment:
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+    volumes:
+      - search:/meili_data
+volumes:
+  data:
+  search:

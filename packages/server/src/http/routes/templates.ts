@@ -4,6 +4,7 @@
 import type { Hono } from 'hono';
 import { installTemplateSchema, type TemplateDto } from '@ploy/shared';
 import { emit, type Context } from '../../context.ts';
+import { composeServices } from '../../compose/transform.ts';
 import { TEMPLATES } from '../../templates/catalog.ts';
 import { installTemplate } from '../../templates/install.ts';
 import { audit, body, requestOrigin, requireAuth, requireTeam, type Env } from '../core.ts';
@@ -17,6 +18,7 @@ const catalog: TemplateDto[] = TEMPLATES.map((template) => ({
   website: template.website,
   image: template.image,
   port: template.port,
+  containers: template.compose === undefined ? 1 : composeServices(template.compose.file).length,
   services: template.services.map((service) => service.type),
   volumes: template.volumes.length,
   needsUrl: template.needsUrl,

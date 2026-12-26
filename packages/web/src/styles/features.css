@@ -1091,6 +1091,15 @@
     text-transform: none;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
   }
+  /* White in both themes: many logos are dark and would vanish on a dark surface. */
+  .template-logo {
+    flex: none;
+    box-sizing: border-box;
+    border-radius: var(--r-sm);
+    background: #fff;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+    object-fit: contain;
+  }
   .template-filters {
     display: grid;
     gap: 10px;

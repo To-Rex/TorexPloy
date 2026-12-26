@@ -1,0 +1,31 @@
+# authentik: the server and its worker. The worker runs as root to fix the ownership of the shared volumes;
+# the upstream file also hands it the Docker socket (for managed outposts), which a template never does.
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.11.1
+  shm_size: 512mb
+  environment:
+    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+    AUTHENTIK_POSTGRESQL__HOST: ${DB_PGHOST}
+    AUTHENTIK_POSTGRESQL__PORT: ${DB_PGPORT}
+    AUTHENTIK_POSTGRESQL__NAME: ${DB_PGDATABASE}
+    AUTHENTIK_POSTGRESQL__USER: ${DB_PGUSER}
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${DB_PGPASSWORD}
+services:
+  server:
+    <<: *authentik
+    command: server
+    volumes:
+      - data:/data
+      - templates:/templates
+  worker:
+    <<: *authentik
+    command: worker
+    user: root
+    volumes:
+      - data:/data
+      - certs:/certs
+      - templates:/templates
+volumes:
+  data:
+  certs:
+  templates:

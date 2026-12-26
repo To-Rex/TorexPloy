@@ -745,6 +745,8 @@ export interface TemplateDto {
   website: string;
   image: string;
   port: number;
+  /** How many containers the application is made of; more than one is installed as a Compose application. */
+  containers: number;
   /** Databases created and linked alongside the app. */
   services: ServiceType[];
   volumes: number;

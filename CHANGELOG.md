@@ -4,6 +4,22 @@ TorexPloy’ning har bir versiyasida nima oʻzgargani. Yangi oʻzgarish “Kutil
 
 ## [Kutilmoqda]
 
+## [0.23.0] - 2026-12-26
+
+### Qoʻshildi
+- **Shablonlar 138 tadan 260 taga koʻpaydi.** Yangilari orasida Immich, Authentik, Plane, Langfuse, Penpot, Paperless-ngx, Jellyfin, Home Assistant, Nextcloud, Keycloak va boshqalar bor. Har biri bir bosishda oʻrnatiladi: baza, disk, parollar va manzil oʻzi yaratiladi.
+- **Stack: bir necha konteynerli shablonlar.** Immich, Authentik, Plane, Langfuse, Penpot, Chatwoot, AFFiNE, Zabbix, NetBox, Redash, Karakeep, Automatisch va navbatli n8n kabi ilovalar endi bitta shablon sifatida oʻrnatiladi. Ularning oddiy PostgreSQL va Redis bazalari platforma servisi boʻlib yaratiladi, shuning uchun zaxira nusxa ular uchun ham ishlaydi.
+- **Shablonlarda ilovaning oʻz logosi koʻrinadi:** galereyada ham, ilova sahifasida ham. Logolar panel bilan birga keladi, brauzer tashqi saytga murojaat qilmaydi.
+- **Har bir shablon haqiqiy serverda tekshirilgan.** Yangi `templates` sinovi shablonni toza mashinadagi panelga oʻrnatadi, deploy tugashini kutadi va ilova oʻz manzilida javob berishini tekshiradi. 260 tadan 259 tasi shu sinovdan oʻtgan; ownCloud Infinite Scale faqat `https://` manzilda ishga tushadi, shuning uchun sinov mashinasida tekshirilmadi.
+
+### Tuzatildi
+- **Oʻz init’i bilan keladigan image’lar ishga tushmasdi** (linuxserver.io image’lari, Firefly III, RomM va boshqalar: “can only run as pid 1”). Endi platforma bunday image’ni taniydi va uning ustiga oʻz init’ini qoʻymaydi.
+- **Baza bilan birga yaratilgan ilova baza tayyor boʻlmasidan ishga tushib yiqilardi.** Endi deploy ulangan bazalar tayyor boʻlishini kutadi.
+- **Root boʻlmagan foydalanuvchi bilan ishlaydigan image yangi diskka yoza olmasdi** (masalan Vikunja). Endi yangi boʻsh disk birinchi ishga tushishdan oldin image foydalanuvchisiga beriladi. Maʼlumoti bor diskka tegilmaydi.
+- Compose ilovasida servis ishga tushish yoʻlida bir marta qayta ishga tushsa (bazasi hali tayyor boʻlmagani uchun), deploy muvaffaqiyatsiz deb belgilanardi. Endi servis tinchigach deploy muvaffaqiyatli tugaydi.
+- Eski shablonlardan 30 tasi yangi versiyalar bilan ishlamay qolgan edi: mavjud boʻlmagan image teglari (Mattermost, HedgeDoc, Planka, FreeScout), oʻzgargan portlar (YOURLS, CyberChef, Leantime, Lychee, Tandoor), yangi majburiy sozlamalar (OpenObserve, Bugsink, listmonk, Odoo, Ghostfolio) va boshqalar. Hammasi tuzatildi va qayta tekshirildi.
+- SurrealDB shablonlar roʻyxatidan olindi: uning image’ida shell yoʻq, platformaning start buyrugʻi esa shell orqali ishlaydi.
+
 ## [0.22.0] - 2026-12-25
 
 ### Qoʻshildi

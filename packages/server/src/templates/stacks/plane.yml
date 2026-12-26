@@ -1,0 +1,113 @@
+# Plane: its web, public-space and admin front ends, the realtime server, the API with its workers, a job
+# that migrates the database, an object store for uploads and the proxy that joins them under one address.
+# The proxy finds the others by these names, so they stay as upstream gives them.
+x-live: &live
+  API_BASE_URL: http://api:8000
+  LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
+x-redis: &redis
+  REDIS_HOST: ${CACHE_REDIS_HOST}
+  REDIS_PORT: ${CACHE_REDIS_PORT}
+  REDIS_URL: ${CACHE_REDIS_URL}/
+x-storage: &storage
+  MINIO_ROOT_USER: plane
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+  AWS_REGION: ""
+  AWS_ACCESS_KEY_ID: plane
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+  AWS_S3_ENDPOINT_URL: http://plane-minio:9000
+  AWS_S3_BUCKET_NAME: uploads
+x-proxy: &proxy
+  APP_DOMAIN: ${APP_DOMAIN}
+  FILE_SIZE_LIMIT: "5242880"
+  BUCKET_NAME: uploads
+  SITE_ADDRESS: ":80"
+  TRUSTED_PROXIES: 0.0.0.0/0
+x-backend: &backend
+  image: makeplane/plane-backend:stable
+  environment:
+    <<: [*redis, *storage, *proxy]
+    WEB_URL: ${PLOY_PUBLIC_URL}
+    CORS_ALLOWED_ORIGINS: ${PLOY_PUBLIC_URL}
+    DEBUG: "0"
+    GUNICORN_WORKERS: "1"
+    USE_MINIO: "1"
+    MINIO_ENDPOINT_SSL: "0"
+    DATABASE_URL: ${DB_DATABASE_URL}
+    PGHOST: ${DB_PGHOST}
+    PGDATABASE: ${DB_PGDATABASE}
+    POSTGRES_USER: ${DB_PGUSER}
+    POSTGRES_PASSWORD: ${DB_PGPASSWORD}
+    POSTGRES_DB: ${DB_PGDATABASE}
+    POSTGRES_PORT: ${DB_PGPORT}
+    AMQP_URL: ${MQ_AMQP_URL}
+    SECRET_KEY: ${SECRET_KEY}
+    LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
+    API_KEY_RATE_LIMIT: 60/minute
+services:
+  web:
+    image: makeplane/plane-frontend:stable
+    depends_on:
+      - api
+      - worker
+  space:
+    image: makeplane/plane-space:stable
+    depends_on:
+      - api
+      - worker
+      - web
+  admin:
+    image: makeplane/plane-admin:stable
+    depends_on:
+      - api
+      - web
+  live:
+    image: makeplane/plane-live:stable
+    stop_grace_period: 30s
+    environment:
+      <<: [*live, *redis]
+    depends_on:
+      - api
+      - web
+  api:
+    <<: *backend
+    command: ./bin/docker-entrypoint-api.sh
+    depends_on:
+      - plane-minio
+  worker:
+    <<: *backend
+    command: ./bin/docker-entrypoint-worker.sh
+    depends_on:
+      - api
+  beat-worker:
+    <<: *backend
+    command: ./bin/docker-entrypoint-beat.sh
+    depends_on:
+      - api
+  migrator:
+    <<: *backend
+    restart: "no"
+    command: ./bin/docker-entrypoint-migrator.sh
+  plane-minio:
+    image: docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z
+    command: server /export --console-address ":9090"
+    environment:
+      <<: *storage
+    volumes:
+      - uploads:/export
+  proxy:
+    image: makeplane/plane-proxy:stable
+    environment:
+      <<: *proxy
+    volumes:
+      - proxy-config:/config
+      - proxy-data:/data
+    depends_on:
+      - web
+      - api
+      - space
+      - admin
+      - live
+volumes:
+  uploads:
+  proxy-config:
+  proxy-data:
